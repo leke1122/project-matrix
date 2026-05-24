@@ -2,6 +2,11 @@ const $ = (sel) => document.querySelector(sel);
 
 const RECENT_KEY = "pm_recentProjects";
 const XHS_MCP_KEY = "pm_useXhsMcp";
+const FAST_RESEARCH_KEY = "pm_fastResearch";
+const XHS_QRCODE_COOLDOWN_KEY = "pm_xhsQrcodeCooldownUntil";
+const XHS_QRCODE_COOLDOWN_MS = 30 * 60_000;
+const PREFLIGHT_CACHE_MS = 5 * 60_000;
+let lastPreflightOkAt = 0;
 const MAX_RECENT = 12;
 
 const state = {
@@ -14,6 +19,7 @@ const state = {
   llmUiInited: false,
   currentView: "workspace",
   xhsMcpStatus: null,
+  xhsResearchLimits: { maxSearchesPerRun: 3, delayBetweenSearchesMs: 12000 },
 };
 
 function switchView(view) {
@@ -55,6 +61,62 @@ function updateHeaderLlmBadge() {
     badge.textContent = "API 未配置";
     badge.title = "点击前往 API 设置";
   }
+}
+
+/** 顶栏：调研小号 MCP — 绿=已登录，灰=未连接/未勾选，红=在线但登录失败或安全拦截 */
+function updateHeaderXhsMcpBadge() {
+  const badge = $("#xhsMcpStatusBadge");
+  if (!badge) return;
+
+  badge.classList.remove("ready", "idle", "error");
+
+  if (!getUseXhsMcp()) {
+    badge.classList.add("idle");
+    badge.textContent = "小红书 MCP · 未启用";
+    badge.title = "未勾选调研小号；勾选后将检测登录状态";
+    return;
+  }
+
+  const st = state.xhsMcpStatus;
+  if (!st) {
+    badge.classList.add("idle");
+    badge.textContent = "小红书 MCP · 检测中";
+    badge.title = "正在检测 MCP…";
+    return;
+  }
+
+  if (st.defenderBlocked) {
+    badge.classList.add("error");
+    badge.textContent = "小红书 MCP · 登录受阻";
+    badge.title = st.message || "Windows 安全中心可能拦截了登录组件";
+    return;
+  }
+
+  if (!st.online) {
+    badge.classList.add("idle");
+    badge.textContent = "小红书 MCP · 未连接";
+    badge.title = st.hint || `请先启动调研小号 MCP（${st.mcpUrl || ""}）`;
+    return;
+  }
+
+  if (st.loggedIn) {
+    badge.classList.add("ready");
+    badge.textContent = "小红书 MCP · 已扫码登录";
+    badge.title = `调研小号已就绪（${st.mcpUrl || ""}）`;
+    return;
+  }
+
+  if (st.rateLimited || isXhsQrcodeCooldownActive()) {
+    badge.classList.add("error");
+    badge.textContent = "小红书 MCP · 风控冷却";
+    badge.title =
+      st.message || "登录请求过于频繁，请等待后再试";
+    return;
+  }
+
+  badge.classList.add("error");
+  badge.textContent = "小红书 MCP · 待扫码登录";
+  badge.title = st.message || "MCP 在线但未登录，请扫码后点「刷新状态」";
 }
 
 function initAppNavigation() {
@@ -158,7 +220,10 @@ async function api(path, options = {}, timeoutMs = 0) {
     return data;
   } catch (e) {
     if (e?.name === "AbortError") {
-      throw new Error("请求超时（超过 5 分钟），请检查 AI 接口或网络后重试");
+      const min = timeoutMs > 0 ? Math.round(timeoutMs / 60_000) : 5;
+      throw new Error(
+        `请求超时（超过 ${min} 分钟）。勾选调研小号时建议预留 25～45 分钟；可取消「调研小号」做纯 AI（约 10 分钟），或在 config 里减小 maxTotalKeywordSearches`
+      );
     }
     throw e;
   } finally {
@@ -194,23 +259,23 @@ function mdToHtml(md) {
 function renderSellingPoints() {
   const ul = $("#sellingPoints");
   ul.innerHTML = "";
-  const sorted = [...state.sellingPoints].sort((a, b) => {
-    if (a.kind === "overview") return -1;
-    if (b.kind === "overview") return 1;
-    return 0;
-  });
-  for (const sp of sorted) {
-    const li = document.createElement("li");
-    const isOverview = sp.kind === "overview" || sp.id === "sp-overview";
-    li.className = "sp-item" + (isOverview ? " overview" : "");
-    li.innerHTML = `
-      <input type="checkbox" data-id="${sp.id}" checked />
+  if (!state.sellingPoints.length) {
+    ul.innerHTML = "<li class='muted' style='padding:0.5rem'>请先扫描项目</li>";
+    return;
+  }
+  const sp =
+    state.sellingPoints.find(
+      (p) => p.kind === "overview" || p.id === "sp-overview"
+    ) ?? state.sellingPoints[0];
+  const li = document.createElement("li");
+  li.className = "sp-item overview";
+  li.innerHTML = `
+      <input type="checkbox" data-id="${sp.id}" checked hidden />
       <div>
-        <strong>${sp.title}${isOverview ? ' <em class="sp-badge">全功能</em>' : ""}</strong>
+        <strong>${sp.title} <em class="sp-badge">全功能</em></strong>
         <span>${sp.summary}</span>
       </div>`;
-    ul.appendChild(li);
-  }
+  ul.appendChild(li);
 }
 
 function renderCampaigns() {
@@ -226,11 +291,18 @@ function renderCampaigns() {
       "campaign-item" + (c.campaignId === state.selectedCampaignId ? " active" : "");
     li.dataset.id = c.campaignId;
     li.innerHTML = `
-      <div>
-        <strong>${c.sellingPointTitle || c.sellingPointId}</strong>
-        <span>${c.status} · ${c.platforms?.join(", ") || ""}</span>
-      </div>`;
-    li.addEventListener("click", () => selectCampaign(c.campaignId));
+      <div class="campaign-item-body">
+        <strong>${escapeHtml(c.sellingPointTitle || c.sellingPointId)}</strong>
+        <span>${escapeHtml(c.status)} · ${escapeHtml(c.platforms?.join(", ") || "")}</span>
+      </div>
+      <button type="button" class="btn ghost sm campaign-delete" title="删除活动">删除</button>`;
+    li.querySelector(".campaign-item-body")?.addEventListener("click", () =>
+      selectCampaign(c.campaignId)
+    );
+    li.querySelector(".campaign-delete")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      removeCampaign(c.campaignId).catch((e) => toast(e.message, true));
+    });
     ul.appendChild(li);
   }
 }
@@ -409,6 +481,277 @@ function getUseXhsMcp() {
   return $("#useXhsMcp")?.checked === true;
 }
 
+async function ensureXhsMcpChecked() {
+  const el = $("#useXhsMcp");
+  if (el && !el.checked) {
+    el.checked = true;
+    localStorage.setItem(XHS_MCP_KEY, "1");
+  }
+  setXhsLoginBoxVisible(true);
+}
+
+function applyQrcodeToUi(qrcode) {
+  if (!qrcode) return;
+  const msgEl = $("#xhsMcpLoginMsg");
+  const img = $("#xhsQrcodeImg");
+  if (qrcode.alreadyLoggedIn) {
+    if (msgEl) msgEl.textContent = qrcode.message || "已登录";
+    img?.classList.add("hidden");
+    return;
+  }
+  if (qrcode.imageDataUrl && img) {
+    img.src = qrcode.imageDataUrl;
+    img.classList.remove("hidden");
+    if (msgEl) {
+      msgEl.textContent =
+        qrcode.message || "请用小红书 App 扫码，完成后点「刷新状态」。";
+    }
+  } else if (msgEl && qrcode.message) {
+    msgEl.textContent = qrcode.message;
+  }
+}
+
+function formatResearchLimits(limits) {
+  if (!limits) return "每批 3 词 · 间隔约 12 秒 · 批间约 45 秒";
+  const sec = Math.round((limits.delayBetweenSearchesMs || 12000) / 1000);
+  const batchPause = Math.round((limits.batchPauseMs || 45000) / 1000);
+  const batch = limits.maxSearchesPerRun ?? 3;
+  const maxTotal = limits.maxTotalKeywordSearches ?? 12;
+  return `每批 ${batch} 词 · 词间 ${sec}s · 批间 ${batchPause}s · 单次最多 ${maxTotal} 词`;
+}
+
+/** 前端等待调研完成的最长时间（含 MCP 分批搜词 + 多轮 LLM，留足余量） */
+function getFastResearch() {
+  return $("#fastResearch")?.checked !== false;
+}
+
+function computeResearchTimeoutMs(useXhsMcp) {
+  const fast = getFastResearch();
+  if (!useXhsMcp) return fast ? 10 * 60_000 : 15 * 60_000;
+
+  const lim = state.xhsResearchLimits || {};
+  const maxKw = fast
+    ? Math.min(lim.maxTotalKeywordSearches ?? 12, 4)
+    : lim.maxTotalKeywordSearches ?? 12;
+  const batchSize = lim.maxSearchesPerRun ?? 3;
+  const delay = fast
+    ? Math.min(lim.delayBetweenSearchesMs ?? 12_000, 10_000)
+    : lim.delayBetweenSearchesMs ?? 12_000;
+  const batchPause = fast
+    ? Math.min(lim.batchPauseMs ?? 45_000, 20_000)
+    : lim.batchPauseMs ?? 45_000;
+  const batches = Math.max(1, Math.ceil(maxKw / batchSize));
+  const searchMs = maxKw * delay + (batches - 1) * batchPause;
+  const enrichMs = fast ? 0 : (lim.maxNoteDetailFetches ?? 4) * 35_000;
+  const llmMs = fast ? 8 * 60_000 : 18 * 60_000;
+  const buffer = fast ? 4 * 60_000 : 8 * 60_000;
+  const total = searchMs + enrichMs + llmMs + buffer;
+  const cap = fast ? 25 * 60_000 : 60 * 60_000;
+  const floor = fast ? 12 * 60_000 : 28 * 60_000;
+  return Math.min(Math.max(total, floor), cap);
+}
+
+function showXhsDefenderHint(msgEl, message) {
+  if (!msgEl) return;
+  msgEl.innerHTML = `<span class="xhs-defender-warn">${escapeHtml(message || "Windows 安全中心可能拦截了 MCP 浏览器组件。")}</span><br><span class="muted">请右键「以管理员身份运行」E:\\tools\\xiaohongshu-mcp\\fix-defender.ps1，或手动添加排除项后点「打开登录窗口」。</span>`;
+}
+
+function isXhsQrcodeCooldownActive() {
+  const until = Number(localStorage.getItem(XHS_QRCODE_COOLDOWN_KEY) || 0);
+  return until > Date.now();
+}
+
+function setXhsQrcodeCooldown() {
+  localStorage.setItem(
+    XHS_QRCODE_COOLDOWN_KEY,
+    String(Date.now() + XHS_QRCODE_COOLDOWN_MS)
+  );
+}
+
+function formatXhsCooldownRemain() {
+  const until = Number(localStorage.getItem(XHS_QRCODE_COOLDOWN_KEY) || 0);
+  const min = Math.max(1, Math.ceil((until - Date.now()) / 60_000));
+  return `约 ${min} 分钟`;
+}
+
+function showXhsRateLimitHint(msgEl, message) {
+  if (!msgEl) return;
+  const remain = isXhsQrcodeCooldownActive() ? formatXhsCooldownRemain() : "20～40 分钟";
+  msgEl.innerHTML = `<span class="xhs-defender-warn">${escapeHtml(
+    message ||
+      "小红书风控：登录请求过于频繁（Requests too frequent / Security Verification）。"
+  )}</span><br><span class="muted">请<strong>停止</strong>反复点「获取二维码」「启动 MCP」「打开登录窗口」。冷却 ${remain} 后只试一次「打开登录窗口」；可先点「清除登录缓存」。</span>`;
+}
+
+function applyXhsLoginButtonState() {
+  const cooling = isXhsQrcodeCooldownActive();
+  for (const id of ["btnXhsQrcode", "btnXhsStart", "btnXhsLoginWindow"]) {
+    const el = $(id);
+    if (el) el.disabled = cooling;
+  }
+}
+
+async function openXhsLoginWindow() {
+  if (isXhsQrcodeCooldownActive()) {
+    showXhsRateLimitHint($("#xhsMcpLoginMsg"));
+    toast(`风控冷却中，请 ${formatXhsCooldownRemain()} 后再打开登录窗口`, true);
+    return;
+  }
+  const btn = $("#btnXhsLoginWindow");
+  const prev = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "打开中…";
+  }
+  try {
+    const data = await api("/api/xhs-mcp/login-window", { method: "POST" });
+    const msgEl = $("#xhsMcpLoginMsg");
+    if (data.ok) {
+      if (msgEl) msgEl.textContent = data.message;
+      toast("登录窗口已打开，请扫码后点「刷新状态」");
+    } else {
+      if (msgEl) msgEl.textContent = data.message;
+      toast(data.message || "打开失败", true);
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = isXhsQrcodeCooldownActive();
+      btn.textContent = prev;
+    }
+    applyXhsLoginButtonState();
+  }
+}
+
+async function startXhsMcpAndLogin() {
+  await ensureXhsMcpChecked();
+  const btn = $("#btnXhsStart");
+  const prev = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "启动中…";
+  }
+  const hint = $("#xhsMcpHint");
+  const msgEl = $("#xhsMcpLoginMsg");
+  if (hint) hint.textContent = "正在启动调研小号 MCP…";
+
+  try {
+    const data = await api("/api/xhs-mcp/start", { method: "POST" }, 120_000);
+    if (data.researchLimits) state.xhsResearchLimits = data.researchLimits;
+    state.xhsMcpStatus = data.status || null;
+
+    if (!data.ok) {
+      if (hint) hint.textContent = data.message || "启动失败";
+      toast(data.message || "启动失败", true);
+      return;
+    }
+
+    const limits = formatResearchLimits(data.researchLimits);
+    const url = data.status?.mcpUrl || "http://127.0.0.1:18060";
+
+    if (data.status?.loggedIn) {
+      if (hint) hint.textContent = `小号 MCP 已登录 · ${url}`;
+      if (msgEl) msgEl.textContent = `登录正常。调研：${limits}`;
+      $("#xhsQrcodeImg")?.classList.add("hidden");
+      updateHeaderXhsMcpBadge();
+      toast("小号 MCP 已登录，可以开始调研");
+      return;
+    }
+
+    if (hint) hint.textContent = `MCP 在线 · 请登录 · ${url}`;
+
+    const qr = data.qrcode;
+    if (qr?.rateLimited || data.status?.rateLimited) {
+      setXhsQrcodeCooldown();
+      showXhsRateLimitHint(msgEl, qr?.message || data.status?.message);
+      $("#xhsQrcodeImg")?.classList.add("hidden");
+      toast("MCP 已启动。小红书风控冷却中，请勿重复点登录", true);
+      applyXhsLoginButtonState();
+      return;
+    }
+
+    if (qr?.defenderBlocked || data.status?.defenderBlocked) {
+      showXhsDefenderHint(msgEl, qr?.message || data.status?.message);
+      $("#xhsQrcodeImg")?.classList.add("hidden");
+      toast("MCP 已启动。Windows 安全中心拦截了二维码，请点「打开登录窗口」", true);
+      return;
+    }
+
+    if (qr?.imageDataUrl) {
+      applyQrcodeToUi(qr);
+      if (msgEl) {
+        msgEl.textContent = qr.message || "请用小红书 App 扫码，完成后点「刷新状态」。";
+      }
+      toast("MCP 已就绪，请扫码登录");
+      return;
+    }
+
+    if (msgEl) {
+      msgEl.textContent =
+        qr?.message ||
+        "MCP 已启动。请点「获取登录二维码」或「打开登录窗口」扫码（启动时不再自动拉二维码，避免触发风控）。";
+    }
+    toast("MCP 已启动，请登录后再调研");
+  } finally {
+    if (btn) {
+      btn.disabled = isXhsQrcodeCooldownActive();
+      btn.textContent = prev;
+    }
+    applyXhsLoginButtonState();
+  }
+}
+
+async function clearXhsMcpCookies() {
+  if (
+    !confirm(
+      "清除 MCP 本地登录缓存？\n清除后请等待 15～30 分钟再尝试登录，避免继续触发「请求过于频繁」。"
+    )
+  ) {
+    return;
+  }
+  const msgEl = $("#xhsMcpLoginMsg");
+  try {
+    const data = await api("/api/xhs-mcp/clear-cookies", { method: "POST" });
+    if (msgEl) msgEl.textContent = data.message;
+    if (data.ok) {
+      setXhsQrcodeCooldown();
+      applyXhsLoginButtonState();
+    }
+    toast(data.message, !data.ok);
+    await refreshXhsMcpStatus();
+  } catch (e) {
+    toast(e?.message || String(e), true);
+  }
+}
+
+async function ensureXhsMcpReadyForResearch() {
+  if (!getUseXhsMcp()) return true;
+  await ensureXhsMcpChecked();
+  const st = state.xhsMcpStatus || (await refreshXhsMcpStatus());
+  if (st?.online && st?.loggedIn) return true;
+
+  if (st?.rateLimited || isXhsQrcodeCooldownActive()) {
+    const go = confirm(
+      "调研小号处于风控冷却（请求过于频繁）。\n\n建议等待 20～40 分钟后再登录，或取消勾选「调研小号」做纯 AI 调研。\n\n仍继续（无小红书样本）？"
+    );
+    return go;
+  }
+
+  if (!st?.online) {
+    const go = confirm(
+      "调研小号 MCP 未连接。\n\n请手动点「启动调研小号 MCP」并登录一次；不要反复点获取二维码。\n\n仍继续则仅 AI 分析（无样本）。"
+    );
+    return go;
+  }
+
+  if (!st?.loggedIn) {
+    const go = confirm(
+      "调研小号未登录。\n\n请点「打开登录窗口」扫码一次，成功后点「刷新状态」。不要连续点「获取二维码」。\n\n仍继续则仅 AI 分析（无样本）？"
+    );
+    return go;
+  }
+  return true;
+}
+
 function setXhsLoginBoxVisible(show) {
   $("#xhsMcpLoginBox")?.classList.toggle("hidden", !show);
 }
@@ -422,6 +765,7 @@ async function refreshXhsMcpStatus() {
     setXhsLoginBoxVisible(false);
     hint.textContent = "未勾选：纯 AI 分析。勾选：小号 MCP 仅搜样本，不发布";
     state.xhsMcpStatus = null;
+    updateHeaderXhsMcpBadge();
     return null;
   }
 
@@ -432,6 +776,7 @@ async function refreshXhsMcpStatus() {
   try {
     const data = await api("/api/xhs-mcp/status");
     state.xhsMcpStatus = data;
+    if (data.researchLimits) state.xhsResearchLimits = data.researchLimits;
     const url = data.mcpUrl || "http://127.0.0.1:18060";
 
     if (!data.online) {
@@ -439,8 +784,15 @@ async function refreshXhsMcpStatus() {
       if (msgEl) {
         msgEl.textContent =
           data.hint ||
-          "请先启动 xiaohongshu-mcp，再点「刷新状态」或「获取登录二维码」扫码。";
+          "请点「启动调研小号 MCP」，或手动运行 E:\\tools\\xiaohongshu-mcp 下的程序。";
       }
+    } else if (data.defenderBlocked) {
+      hint.textContent = `MCP 在线 · 安全软件拦截（${url}）`;
+      showXhsDefenderHint(msgEl, data.message);
+    } else if (data.rateLimited) {
+      setXhsQrcodeCooldown();
+      hint.textContent = `MCP 在线 · 登录风控冷却（${url}）`;
+      showXhsRateLimitHint(msgEl, data.message);
     } else if (!data.loggedIn) {
       hint.textContent = `MCP 在线 · 未登录（${url}）`;
       if (msgEl) {
@@ -451,7 +803,7 @@ async function refreshXhsMcpStatus() {
     } else {
       hint.textContent = `小号 MCP 已登录 · ${url}`;
       if (msgEl) {
-        msgEl.textContent = "登录正常。调研将限频搜样本，结束后自动退出登录。";
+        msgEl.textContent = `登录正常。调研：${formatResearchLimits(state.xhsResearchLimits)}`;
       }
       $("#xhsQrcodeImg")?.classList.add("hidden");
     }
@@ -460,11 +812,21 @@ async function refreshXhsMcpStatus() {
     hint.textContent = "MCP 状态检测失败（请 npm run build 后重启控制台）";
     if (msgEl) msgEl.textContent = e?.message || String(e);
     state.xhsMcpStatus = null;
+    updateHeaderXhsMcpBadge();
     return null;
+  } finally {
+    updateHeaderXhsMcpBadge();
+    applyXhsLoginButtonState();
   }
 }
 
 async function loadXhsQrcode() {
+  if (isXhsQrcodeCooldownActive()) {
+    const msgEl = $("#xhsMcpLoginMsg");
+    showXhsRateLimitHint(msgEl);
+    toast(`风控冷却中，请 ${formatXhsCooldownRemain()} 后再试`, true);
+    return;
+  }
   const btn = $("#btnXhsQrcode");
   const prev = btn?.textContent;
   if (btn) {
@@ -484,6 +846,22 @@ async function loadXhsQrcode() {
       return;
     }
 
+    if (data.defenderBlocked) {
+      showXhsDefenderHint(msgEl, data.message);
+      img?.classList.add("hidden");
+      toast("二维码被安全软件拦截，请点「打开登录窗口」", true);
+      return;
+    }
+
+    if (data.rateLimited) {
+      setXhsQrcodeCooldown();
+      showXhsRateLimitHint(msgEl, data.message);
+      img?.classList.add("hidden");
+      applyXhsLoginButtonState();
+      toast("小红书风控：请求过于频繁，请稍后再试", true);
+      return;
+    }
+
     if (data.imageDataUrl && img) {
       img.src = data.imageDataUrl;
       img.classList.remove("hidden");
@@ -493,14 +871,15 @@ async function loadXhsQrcode() {
       }
       toast("二维码已显示，请扫码登录");
     } else {
-      toast(data.message || "未能获取二维码", true);
       if (msgEl) msgEl.textContent = data.message || "未能获取二维码";
+      toast("未能获取二维码，请点「打开登录窗口」", true);
     }
   } finally {
     if (btn) {
-      btn.disabled = false;
+      btn.disabled = isXhsQrcodeCooldownActive();
       btn.textContent = prev;
     }
+    applyXhsLoginButtonState();
   }
 }
 
@@ -516,13 +895,93 @@ function initXhsMcpOption() {
     localStorage.setItem(XHS_MCP_KEY, el.checked ? "1" : "0");
     updateXhsMcpHint();
   });
+  const fastEl = $("#fastResearch");
+  if (fastEl) {
+    const saved = localStorage.getItem(FAST_RESEARCH_KEY);
+    fastEl.checked = saved !== "0";
+    fastEl.addEventListener("change", () => {
+      localStorage.setItem(FAST_RESEARCH_KEY, fastEl.checked ? "1" : "0");
+    });
+  }
+  $("#btnXhsLoginWindow")?.addEventListener("click", () =>
+    openXhsLoginWindow().catch((e) => toast(e.message, true))
+  );
+  $("#btnXhsStart")?.addEventListener("click", () =>
+    startXhsMcpAndLogin().catch((e) => toast(e.message, true))
+  );
   $("#btnXhsRefresh")?.addEventListener("click", () =>
     refreshXhsMcpStatus().catch((e) => toast(e.message, true))
   );
   $("#btnXhsQrcode")?.addEventListener("click", () =>
     loadXhsQrcode().catch((e) => toast(e.message, true))
   );
+  $("#btnXhsClearCookies")?.addEventListener("click", () =>
+    clearXhsMcpCookies().catch((e) => toast(e.message, true))
+  );
   updateXhsMcpHint();
+  applyXhsLoginButtonState();
+}
+
+async function preflightLlmBeforeResearch() {
+  if (
+    lastPreflightOkAt > 0 &&
+    Date.now() - lastPreflightOkAt < PREFLIGHT_CACHE_MS &&
+    state.config?.llmReady
+  ) {
+    return { summary: "API 最近已检测", latency: "" };
+  }
+
+  await loadConfig();
+
+  const cfg = state.config?.llm || {};
+  const provider = cfg.provider || $("#llmProvider")?.value || "custom";
+  const model = cfg.model || getSelectedLlmModel();
+  const baseUrl = provider === "custom" ? cfg.baseUrl || $("#llmBaseUrl")?.value?.trim() : undefined;
+
+  let data;
+  try {
+    data = await api(
+      "/api/settings/llm/test",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          provider,
+          model,
+          ...(baseUrl ? { baseUrl } : {}),
+        }),
+      },
+      90_000
+    );
+  } catch (e) {
+    const msg = e?.message || String(e);
+    if (/404|Not Found/i.test(msg)) {
+      data = await api("/api/llm/preflight", { method: "POST" }, 90_000);
+    } else if (/请先填写 API Key|未保存|保存配置/.test(msg)) {
+      throw new Error(
+        `${msg}\n\n说明：设置页「API 自检」可能用的是输入框里的 Key；调研必须使用已保存的配置。请点「保存 API 配置」后再调研。`
+      );
+    } else {
+      throw e;
+    }
+  }
+
+  if (!data?.ok) {
+    const msg =
+      data.summary ||
+      data.connection?.error ||
+      data.connection?.hint ||
+      "大模型 API 不可用";
+    throw new Error(msg);
+  }
+
+  if (state.config) {
+    state.config.llmReady = true;
+    updateHeaderLlmBadge();
+  }
+  const ms = data.connection?.latencyMs;
+  const latency = ms != null ? ` · ${ms}ms` : "";
+  lastPreflightOkAt = Date.now();
+  return { summary: data.summary, latency };
 }
 
 async function runViralResearch() {
@@ -531,47 +990,74 @@ async function runViralResearch() {
     toast("请先选择项目路径", true);
     return;
   }
-  if (!state.config?.llmReady) {
-    toast("请先在「API 设置」中配置并保存 API", true);
-    switchView("settings");
+
+  $("#btnResearch").disabled = true;
+  showResearchLoading("正在检测大模型 API（连接与可用性）…");
+
+  try {
+    const pf = await preflightLlmBeforeResearch();
+    toast(`API 可用${pf.latency}，开始调研…`);
+  } catch (e) {
+    const msg = e?.message || String(e);
+    showResearchError(msg);
+    toast(msg.split("\n")[0], true);
+    $("#btnResearch").disabled = false;
+    if (/Key|未配置|未提供|保存 API|保存配置/.test(msg)) {
+      switchView("settings");
+    }
     return;
   }
 
   const useXhsMcp = getUseXhsMcp();
+  const timeoutMs = computeResearchTimeoutMs(useXhsMcp);
+  const timeoutMin = Math.round(timeoutMs / 60_000);
+
   if (useXhsMcp) {
-    const st = state.xhsMcpStatus || (await refreshXhsMcpStatus());
-    if (st && !st.online) {
-      const go = confirm(
-        `小号 MCP 未连接（${st.mcpUrl}）。\n\n继续则只有 AI 分析，无小红书样本。\n\n建议：先启动 xiaohongshu-mcp，点「获取登录二维码」扫码后再调研。\n\n仍要继续吗？`
-      );
-      if (!go) return;
-    } else if (st && st.online && !st.loggedIn) {
-      const go = confirm(
-        `MCP 已启动但尚未登录。\n\n请先点「获取登录二维码」扫码，再点「刷新状态」确认已登录。\n\n仍继续则只有 AI 分析、无样本。\n\n仍要继续吗？`
-      );
-      if (!go) return;
+    const ready = await ensureXhsMcpReadyForResearch();
+    if (!ready) {
+      $("#btnResearch").disabled = false;
+      return;
     }
   }
 
-  $("#btnResearch").disabled = true;
   showResearchLoading(
     useXhsMcp
-      ? "正在调研：AI 分析 + xiaohongshu-mcp 搜样本（约 2～4 分钟）…"
-      : "正在调研：深度扫描 → 产品理解 → 关键词扩展（约 1～3 分钟，纯 AI）…"
+      ? getFastResearch()
+        ? `快速调研：AI + 小红书（约 4 个关键词，预计 8～15 分钟）…`
+        : `完整调研：AI + 小红书（${formatResearchLimits(state.xhsResearchLimits)}，约 ${timeoutMin} 分钟）…`
+      : getFastResearch()
+        ? "快速调研：纯 AI（约 5～8 分钟）…"
+        : "正在调研：深度扫描 → 产品理解 → 关键词（约 10 分钟，纯 AI）…"
   );
-  toast(useXhsMcp ? "调研中（含小红书 MCP）" : "调研中（纯 AI）");
+  toast(
+    useXhsMcp
+      ? `调研中，预计最长约 ${timeoutMin} 分钟`
+      : "调研中（纯 AI）"
+  );
 
   try {
     const data = await api(
       "/api/research/viral",
       {
         method: "POST",
-        body: JSON.stringify({ projectRoot, useXhsMcp }),
+        body: JSON.stringify({
+          projectRoot,
+          useXhsMcp,
+          fastMode: getFastResearch(),
+        }),
       },
-      300_000
+      timeoutMs
     );
     showResearchResult(data);
-    toast("调研完成");
+    const tv = data.topicValidation;
+    if (tv?.items?.length) {
+      const ok = tv.items.filter((i) => i.ok && i.topics?.length).length;
+      toast(`调研完成 · redbook 已校验 ${ok}/${tv.items.length} 个话题词`);
+    } else if (tv?.skippedReason) {
+      toast("调研完成 · 未做 redbook 话题校验");
+    } else {
+      toast("调研完成");
+    }
   } catch (e) {
     const msg = e?.message || String(e);
     showResearchError(msg);
@@ -731,8 +1217,17 @@ async function testLlmApi() {
     if (data.ok && state.config) {
       state.config.llmReady = true;
       updateHeaderLlmBadge();
+      updateHeaderXhsMcpBadge();
     }
-    toast(data.ok ? "API 自检通过" : "API 自检未通过", !data.ok);
+    if (data.ok) {
+      toast(
+        apiKey
+          ? "API 自检通过。若要用于调研，请点「保存 API 配置」"
+          : "API 自检通过（已用已保存的配置）"
+      );
+    } else {
+      toast("API 自检未通过", true);
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = prev;
@@ -790,7 +1285,18 @@ async function loadConfig() {
   } else {
     llmEl.textContent = "请填写 API Key，自检通过后保存配置";
   }
+  const rm = state.config?.platforms?.xiaohongshu?.researchMode;
+  if (rm) {
+    state.xhsResearchLimits = {
+      maxSearchesPerRun: rm.maxSearchesPerRun ?? 3,
+      delayBetweenSearchesMs: rm.delayBetweenSearchesMs ?? 12000,
+      batchPauseMs: rm.batchPauseMs ?? 45000,
+      maxTotalKeywordSearches: rm.maxTotalKeywordSearches ?? 12,
+      maxNoteDetailFetches: rm.maxNoteDetailFetches ?? 6,
+    };
+  }
   updateHeaderLlmBadge();
+  updateHeaderXhsMcpBadge();
   const presets = [];
   try {
     const { presets: p } = await api("/api/project-presets");
@@ -811,7 +1317,8 @@ function updateEmptyStateAfterScan(count) {
   const title = $("#emptyStateTitle");
   const hint = $("#emptyStateHint");
   if (title) {
-    title.textContent = `已扫描 ${count} 个卖点（见左侧列表）`;
+    title.textContent =
+      count > 0 ? "已生成全功能概览卖点" : "未识别到项目材料，请检查 README";
   }
   if (hint) {
     hint.textContent = "下一步：点击左侧蓝色「AI 爆款调研」，报告将显示在这里";
@@ -849,32 +1356,62 @@ async function scan({ silent = false } = {}) {
   });
   state.sellingPoints = data.sellingPoints || [];
   renderSellingPoints();
-  const overview = state.sellingPoints.filter(
-    (p) => p.kind === "overview" || p.id === "sp-overview"
-  ).length;
-  const features = state.sellingPoints.length - overview;
   updateEmptyStateAfterScan(state.sellingPoints.length);
   if (!silent) {
-    toast(
-      overview
-        ? `卖点已更新（左侧）。请点「AI 爆款调研」生成右侧报告`
-        : `卖点已更新 ${state.sellingPoints.length} 条。请点「AI 爆款调研」`
-    );
+    toast("已生成「全功能概览」卖点，请点「AI 爆款调研」");
   }
   await refreshCampaigns();
 }
 
 async function plan() {
-  const ids = selectedSellingPointIds();
-  const data = await api("/api/plan", {
-    method: "POST",
-    body: JSON.stringify({
-      projectRoot: state.projectRoot,
-      sellingPointIds: ids.length ? ids : undefined,
-    }),
-  });
-  toast(`已规划 ${data.count} 条活动`);
-  await refreshCampaigns();
+  const projectRoot = $("#projectRoot").value.trim() || state.projectRoot;
+  if (!projectRoot) {
+    toast("请先选择或填写项目路径", true);
+    return;
+  }
+  setProjectRoot(projectRoot);
+  if (!state.sellingPoints?.length) {
+    toast("请先点击「扫描卖点」，再批量规划", true);
+    return;
+  }
+
+  const btn = $("#btnPlanAll");
+  const prev = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "规划中…";
+  }
+
+  try {
+    const ids = selectedSellingPointIds();
+    const data = await api("/api/plan", {
+      method: "POST",
+      body: JSON.stringify({
+        projectRoot,
+        sellingPointIds: ids.length ? ids : undefined,
+      }),
+    });
+    const n = data.count ?? 0;
+    await refreshCampaigns();
+    if (n === 0) {
+      toast("未生成活动：请确认已扫描卖点", true);
+      return;
+    }
+    const first = data.campaigns?.[0]?.campaignId;
+    if (first) {
+      await selectCampaign(first);
+    }
+    toast(
+      `批量规划完成：已创建 ${n} 条活动（全功能概览 × 小红书+公众号）。请在「活动队列」选择后点「生成草稿」`
+    );
+  } catch (e) {
+    toast(e?.message || String(e), true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prev || "批量规划";
+    }
+  }
 }
 
 async function refreshCampaigns() {
@@ -883,6 +1420,33 @@ async function refreshCampaigns() {
     `/api/campaigns?projectRoot=${encodeURIComponent(projectRoot)}`
   );
   renderCampaigns();
+}
+
+async function removeCampaign(campaignId) {
+  const projectRoot = $("#projectRoot").value.trim() || state.projectRoot;
+  if (!projectRoot) {
+    toast("请先选择项目路径", true);
+    return;
+  }
+  if (
+    !confirm(
+      "确定删除这条活动？\n将同时删除队列记录及已生成的草稿文件（若有）。"
+    )
+  ) {
+    return;
+  }
+  await api("/api/campaigns/delete", {
+    method: "POST",
+    body: JSON.stringify({ projectRoot, campaignId }),
+  });
+  if (state.selectedCampaignId === campaignId) {
+    state.selectedCampaignId = null;
+    $("#btnRecordingScript").disabled = true;
+    $("#detail")?.classList.add("hidden");
+    $("#emptyState")?.classList.remove("hidden");
+  }
+  await refreshCampaigns();
+  toast("活动已删除");
 }
 
 async function generate() {
@@ -984,6 +1548,10 @@ $("#btnGenerate").addEventListener("click", () =>
 $("#btnPublish").addEventListener("click", () =>
   publish().catch((e) => toast(e.message, true))
 );
+$("#btnDeleteCampaign")?.addEventListener("click", () => {
+  if (!state.selectedCampaignId) return;
+  removeCampaign(state.selectedCampaignId).catch((e) => toast(e.message, true));
+});
 $("#btnLaunchScreenArc").addEventListener("click", () =>
   api("/api/screenarc/launch", { method: "POST" })
     .then((d) => toast(d.message || "已启动"))

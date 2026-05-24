@@ -73,7 +73,7 @@ async function chatCompletionText(
       },
       body: JSON.stringify(body),
     },
-    120_000
+    180_000
   );
 
   const data = (await res.json()) as {

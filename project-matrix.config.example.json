@@ -15,12 +15,16 @@
       "mcpUrl": "http://127.0.0.1:18060",
       "researchMcpUrl": "http://127.0.0.1:18060",
       "publishMcpUrl": "",
+      "mcpInstallDir": "E:\\tools\\xiaohongshu-mcp",
+      "mcpExecutable": "xiaohongshu-mcp-windows-amd64.exe",
       "defaultTags": ["WPS多维表", "数字化", "进销存", "自由职业"],
       "researchMode": {
         "searchOnly": true,
-        "delayBetweenSearchesMs": 8000,
-        "maxSearchesPerRun": 4,
-        "logoutAfterResearch": true
+        "delayBetweenSearchesMs": 12000,
+        "maxSearchesPerRun": 3,
+        "batchPauseMs": 45000,
+        "maxTotalKeywordSearches": 12,
+        "logoutAfterResearch": false
       }
     },
     "wechat": {
@@ -58,6 +62,14 @@
   },
   "research": {
     "maxKeywords": 5,
-    "maxNotesPerKeyword": 12
+    "maxNotesPerKeyword": 12,
+    "maxNoteDetailFetches": 4,
+    "fastMode": true,
+    "redbookTopics": {
+      "enabled": true,
+      "maxKeywords": 0,
+      "timeoutPerKeywordMs": 12000,
+      "totalBudgetMs": 22000
+    }
   }
 }

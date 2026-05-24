@@ -181,7 +181,7 @@ export async function generateCampaignArtifacts(
     contents.push(gen(brief));
   }
 
-  const dir = path.join(outputDir, brief.campaignId);
+  const dir = outputDir;
   await mkdir(dir, { recursive: true });
   await writeFile(
     path.join(dir, "brief.json"),

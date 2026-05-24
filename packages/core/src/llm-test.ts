@@ -1,4 +1,6 @@
 import { applyLlmProviderPreset } from "./llm-providers.js";
+import { resolveLlmConfig } from "./llm.js";
+import type { MatrixConfig } from "./config.js";
 
 export interface LlmSelfTestInput {
   apiKey: string;
@@ -372,4 +374,35 @@ export async function runLlmSelfTest(
     balance,
     usage: connection.usage,
   };
+}
+
+/** 调研/生成前：用已保存配置做一次轻量对话自检 */
+export async function preflightLlmFromConfig(
+  config: MatrixConfig
+): Promise<LlmSelfTestResult> {
+  const llm = resolveLlmConfig(config);
+  if (!llm.enabled) {
+    return {
+      ok: false,
+      summary: "未配置 API Key，请先在控制台「API 设置」中保存",
+      connection: {
+        ok: false,
+        latencyMs: 0,
+        error: "API Key 为空",
+        hint: "填写 Key 并保存后再调研",
+      },
+      balance: { status: "error", message: "未检测" },
+    };
+  }
+
+  return runLlmSelfTest(
+    resolveSelfTestLlmInput({
+      apiKey: llm.apiKey,
+      provider: config.llm.provider?.trim(),
+      baseUrl: llm.baseUrl,
+      model: llm.model,
+      fallbackBaseUrl: llm.baseUrl,
+      fallbackModel: llm.model,
+    })
+  );
 }

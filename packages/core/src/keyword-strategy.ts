@@ -22,7 +22,8 @@ export type KeywordCategory =
   | "searchIntent"
   | "painPoint"
   | "scenario"
-  | "longTail";
+  | "longTail"
+  | "aiTraffic";
 
 export interface ExpandedKeyword extends PlatformKeyword {
   category: KeywordCategory;
@@ -35,19 +36,110 @@ function asStringArray(v: unknown): string[] {
   return v.map((x) => String(x).trim()).filter(Boolean);
 }
 
+export function unwrapLlmRecord(
+  raw: unknown,
+  nestedKeys: string[] = []
+): Record<string, unknown> {
+  if (!raw || typeof raw !== "object") return {};
+  let o = raw as Record<string, unknown>;
+  for (const key of nestedKeys) {
+    const inner = o[key];
+    if (inner && typeof inner === "object") {
+      o = inner as Record<string, unknown>;
+    }
+  }
+  if (o.data && typeof o.data === "object") {
+    o = o.data as Record<string, unknown>;
+  }
+  return o;
+}
+
 function parseProductUnderstanding(data: unknown): ProductUnderstanding {
-  const o =
-    data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const o = unwrapLlmRecord(data, [
+    "productUnderstanding",
+    "understanding",
+    "product",
+    "result",
+  ]);
+  const oneLine =
+    o.oneLinePitch ??
+    o.pitch ??
+    o.summary ??
+    o["一句话"] ??
+    o["产品定位"];
   return {
-    oneLinePitch: String(o.oneLinePitch ?? o.pitch ?? o.summary ?? ""),
-    targetUsers: asStringArray(o.targetUsers ?? o.audience),
-    corePainPoints: asStringArray(o.corePainPoints ?? o.painPoints),
-    useScenarios: asStringArray(o.useScenarios ?? o.scenarios),
-    coreCapabilities: asStringArray(o.coreCapabilities ?? o.capabilities),
-    domainTags: asStringArray(o.domainTags ?? o.tags),
-    contentAngle: String(o.contentAngle ?? o.angle ?? ""),
-    forbiddenTopics: asStringArray(o.forbiddenTopics ?? o.avoid),
+    oneLinePitch: String(oneLine ?? "").trim(),
+    targetUsers: asStringArray(
+      o.targetUsers ?? o.audience ?? o["目标用户"] ?? o.users
+    ),
+    corePainPoints: asStringArray(
+      o.corePainPoints ?? o.painPoints ?? o["核心痛点"] ?? o.pains
+    ),
+    useScenarios: asStringArray(
+      o.useScenarios ?? o.scenarios ?? o["使用场景"]
+    ),
+    coreCapabilities: asStringArray(
+      o.coreCapabilities ?? o.capabilities ?? o["核心能力"]
+    ),
+    domainTags: asStringArray(o.domainTags ?? o.tags ?? o["能力域"]),
+    contentAngle: String(
+      o.contentAngle ?? o.angle ?? o["内容角度"] ?? o["内容定位"] ?? ""
+    ).trim(),
+    forbiddenTopics: asStringArray(
+      o.forbiddenTopics ?? o.avoid ?? o["禁止话题"]
+    ),
   };
+}
+
+export function buildFallbackProductUnderstanding(input: {
+  brief: ProjectBrief;
+  sellingPoints: SellingPoint[];
+}): ProductUnderstanding {
+  const { brief, sellingPoints } = input;
+  const caps = sellingPoints
+    .slice(0, 8)
+    .map((s) => s.title)
+    .filter(Boolean);
+  const pains = sellingPoints
+    .slice(0, 5)
+    .map((s) => s.summary || s.title)
+    .filter(Boolean);
+  const desc =
+    brief.description?.trim() ||
+    brief.readmeFull.split("\n").find((l) => l.trim().length > 10)?.trim() ||
+    "";
+  return {
+    oneLinePitch:
+      desc.slice(0, 120) ||
+      `${brief.name}：面向业务团队的飞书/多维表数字化能力（${caps[0] ?? "插件/对账"}）`,
+    targetUsers: [
+      "使用飞书多维表/插件的业务团队",
+      "需要销售对账、财务核销的中小企业",
+    ],
+    corePainPoints:
+      pains.length > 0
+        ? pains
+        : ["手工对账效率低", "多表数据不一致", "缺少可复用插件能力"],
+    useScenarios: brief.capabilityHints.slice(0, 5).length
+      ? brief.capabilityHints.slice(0, 5)
+      : ["销售对账", "财务核销", "多维表协同"],
+    coreCapabilities:
+      caps.length > 0 ? caps : brief.capabilityHints.slice(0, 6),
+    domainTags: brief.capabilityHints.slice(0, 6).length
+      ? brief.capabilityHints.slice(0, 6)
+      : ["飞书", "多维表", "对账", "插件"],
+    contentAngle: `用真实项目 ${brief.name} 讲清能力边界、适用场景与交付价值`,
+    forbiddenTopics: ["无关第三方产品"],
+  };
+}
+
+function isProductUnderstandingEmpty(pu: ProductUnderstanding): boolean {
+  return (
+    !pu.oneLinePitch &&
+    pu.targetUsers.length === 0 &&
+    pu.corePainPoints.length === 0 &&
+    pu.coreCapabilities.length === 0
+  );
 }
 
 function normalizeExpandedKeywords(raw: unknown): ExpandedKeyword[] {
@@ -58,6 +150,7 @@ function normalizeExpandedKeywords(raw: unknown): ExpandedKeyword[] {
     "painPoint",
     "scenario",
     "longTail",
+    "aiTraffic",
   ]);
 
   return raw
@@ -94,7 +187,9 @@ export async function analyzeProductUnderstanding(input: {
   llm: LlmConfig;
   brief: ProjectBrief;
   sellingPoints: SellingPoint[];
+  compact?: boolean;
 }): Promise<ProductUnderstanding> {
+  const compact = input.compact === true;
   const raw = await chatJson<Record<string, unknown>>({
     llm: input.llm,
     system: `你是 B2B/SaaS 产品分析师。根据项目文件夹材料，输出完整产品理解 JSON。
@@ -105,12 +200,16 @@ export async function analyzeProductUnderstanding(input: {
       projectRoot: input.brief.rootPath,
       projectName: input.brief.name,
       description: input.brief.description,
-      readme: input.brief.readmeFull.slice(0, 8000),
-      docSnippets: input.brief.docSnippets,
+      readme: input.brief.readmeFull.slice(0, compact ? 4000 : 8000),
+      docSnippets: compact
+        ? input.brief.docSnippets.slice(0, 4)
+        : input.brief.docSnippets,
       packageInfo: input.brief.packageInfo,
-      capabilityHints: input.brief.capabilityHints,
-      structureHints: input.brief.structureHints,
-      sellingPoints: input.sellingPoints.slice(0, 15),
+      capabilityHints: input.brief.capabilityHints.slice(0, compact ? 12 : 20),
+      structureHints: compact
+        ? input.brief.structureHints.slice(0, 8)
+        : input.brief.structureHints,
+      sellingPoints: input.sellingPoints.slice(0, compact ? 8 : 15),
       outputShape: {
         oneLinePitch: "一句话产品定位",
         targetUsers: ["目标用户1"],
@@ -123,7 +222,14 @@ export async function analyzeProductUnderstanding(input: {
       },
     }),
   });
-  return parseProductUnderstanding(raw);
+  const parsed = parseProductUnderstanding(raw);
+  if (isProductUnderstandingEmpty(parsed)) {
+    return buildFallbackProductUnderstanding({
+      brief: input.brief,
+      sellingPoints: input.sellingPoints,
+    });
+  }
+  return parsed;
 }
 
 /** 阶段 2：基于产品理解，扩展高流量搜索词（含文档里没有的用户搜索表达） */
@@ -132,37 +238,51 @@ export async function expandTrafficKeywords(input: {
   brief: ProjectBrief;
   understanding: ProductUnderstanding;
   sellingPoints: SellingPoint[];
+  compact?: boolean;
 }): Promise<{ keywords: ExpandedKeyword[]; contentAngle: string }> {
+  const compact = input.compact === true;
   const raw = await chatJson<Record<string, unknown>>({
     llm: input.llm,
     system: `你是小红书/公众号选题与 SEO 顾问，熟悉「用户会搜什么」而不是「产品文档写什么」。
 
+内容商业目标：所有选题服务于「数字化产品定制」引流（在线表/多维表、程序开发、小程序、Web、API 对接等），面向中小企业主与业务负责人，强调可交付案例而非泛科技热点。
+
 任务：为当前项目生成可搜索关键词。重要：
 1. documented：材料里明确出现的词
 2. searchIntent：文档可能没写，但目标用户会在小红书/微信搜的词（高流量口语、问题句）
-3. painPoint：痛点型关键词（如「多维表对账太麻烦」）
-4. scenario：场景型（如「工程公司财务对账」）
+3. painPoint：痛点型关键词
+4. scenario：场景型
 5. longTail：公众号长尾/教程向
+6. aiTraffic：AI 推断的高流量垂直搜索表达（可不在 README 出现，须与产品领域一致）
 
 禁止输出 productUnderstanding.forbiddenTopics 中的内容。
-禁止输出与 domainTags/coreCapabilities 无关的其他产品（如材料是飞书插件就不要 WPS 词）。
-
+禁止输出项目文件夹名、仓库代号。
+禁止输出与 domainTags/useScenarios 无关的行业词（如材料是飞书对账插件，不要外贸/跨境/装修/美妆等）。
+禁止偏离 B2B 数字化交付场景的空泛热词（如纯 AI 概念炒作、与项目无关的副业暴富）。
+aiTraffic 必须包含 domainTags 或 coreCapabilities 中的至少一个核心词（如 飞书、多维表、对账）。
 只输出 JSON。`,
     user: JSON.stringify({
       projectRoot: input.brief.rootPath,
       productUnderstanding: input.understanding,
-      capabilityHints: input.brief.capabilityHints.slice(0, 20),
-      sellingPoints: input.sellingPoints.slice(0, 12).map((s) => ({
+      capabilityHints: input.brief.capabilityHints.slice(0, compact ? 12 : 20),
+      sellingPoints: input.sellingPoints.slice(0, compact ? 8 : 12).map((s) => ({
         title: s.title,
         summary: s.summary,
       })),
-      rules: [
-        "至少 8 个小红书关键词，其中 searchIntent+painPoint 不少于 5 个",
-        "至少 2 个公众号 longTail 关键词",
-        "searchIntent/painPoint 允许不在 README 原句中出现，但必须与产品理解一致",
-        "每个词给出 reason 和 trafficHint（高/中/低，基于经验推断）",
-        "优先短词、可搜索、真实用户语言，不要黑话堆砌",
-      ],
+      rules: compact
+        ? [
+            "共 6～8 个小红书词：含 2 个 aiTraffic、2 个 searchIntent/painPoint、其余 scenario/documented",
+            "1 个公众号 longTail",
+            "每个词 reason + trafficHint（高/中/低）",
+          ]
+        : [
+            "至少 8 个小红书关键词，其中 searchIntent+painPoint 不少于 5 个",
+            "其中 3～5 个 category=aiTraffic（高流量垂直搜索词）",
+            "至少 2 个公众号 longTail 关键词",
+            "searchIntent/painPoint/aiTraffic 允许不在 README 原句中出现，但必须与产品理解一致",
+            "每个词给出 reason 和 trafficHint（高/中/低，基于经验推断）",
+            "优先短词、可搜索、真实用户语言，不要黑话堆砌",
+          ],
       outputShape: {
         contentAngle: "一句话",
         keywords: [
@@ -178,14 +298,56 @@ export async function expandTrafficKeywords(input: {
     }),
   });
 
-  const o =
-    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const keywords = normalizeExpandedKeywords(o.keywords ?? o.keyword_list);
+  const o = unwrapLlmRecord(raw, ["result", "data", "keywordResult"]);
+  const keywords = normalizeExpandedKeywords(
+    o.keywords ?? o.keyword_list ?? o.search_keywords
+  );
   const contentAngle = String(
     o.contentAngle ?? input.understanding.contentAngle ?? ""
   );
 
   return { keywords, contentAngle };
+}
+
+/** AI 补充 3～5 个垂直/高流量搜索词（不依赖文档原句） */
+export async function generateSupplementalTrafficKeywords(input: {
+  llm: LlmConfig;
+  brief: ProjectBrief;
+  understanding: ProductUnderstanding;
+}): Promise<ExpandedKeyword[]> {
+  const raw = await chatJson<Record<string, unknown>>({
+    llm: input.llm,
+    system: `你是小红书 SEO 顾问。根据产品理解，补充用户真实会搜、且流量较高的关键词。
+这些词可以不在项目 README 里出现，但必须与产品领域一致。
+禁止输出项目文件夹名、仓库代号、无意义缩写。
+只输出 JSON。`,
+    user: JSON.stringify({
+      productUnderstanding: input.understanding,
+      projectName: input.brief.name,
+      rules: [
+        "输出 3～5 个小红书关键词",
+        "category 固定为 aiTraffic",
+        "trafficHint 多为 高 或 中",
+        "优先问题句、场景句、对比句，如「飞书多维表对账怎么做」",
+        "不要输出与项目无关的泛词",
+      ],
+      outputShape: {
+        keywords: [
+          {
+            term: "",
+            platform: "xiaohongshu",
+            category: "aiTraffic",
+            reason: "AI 推断的高流量搜索表达",
+            trafficHint: "高",
+          },
+        ],
+      },
+    }),
+  });
+  const o = unwrapLlmRecord(raw, ["result", "data"]);
+  return normalizeExpandedKeywords(o.keywords ?? o.keyword_list).filter(
+    (k) => k.category === "aiTraffic" || k.trafficHint
+  ).map((k) => ({ ...k, category: "aiTraffic" as const }));
 }
 
 /** 用产品理解约束关键词，允许 searchIntent 类扩展词 */
@@ -219,6 +381,33 @@ export function filterKeywordsByUnderstanding(
       if (f && term.toLowerCase().includes(f)) return false;
     }
 
+    const tags = understanding.domainTags.join(" ").toLowerCase();
+    const caps = understanding.coreCapabilities.join(" ").toLowerCase();
+    const pains = understanding.corePainPoints.join(" ").toLowerCase();
+    const scenarios = understanding.useScenarios.join(" ").toLowerCase();
+    const pool = `${domainCorpus}\n${tags}\n${caps}\n${pains}\n${scenarios}`;
+
+    /** 常见 LLM 幻觉行业词：材料未提及则剔除 */
+    const blockedUnlessInCorpus: Array<{ pattern: RegExp; need: RegExp }> = [
+      { pattern: /外贸|跨境|出口|进口|单证|报关/, need: /外贸|跨境|出口|进口|单证|报关|进出口/ },
+      { pattern: /装修|家装|全屋/, need: /装修|家装/ },
+      { pattern: /美妆|护肤|穿搭/, need: /美妆|护肤|穿搭/ },
+      { pattern: /探店|旅游|民宿/, need: /探店|旅游|民宿/ },
+    ];
+    for (const rule of blockedUnlessInCorpus) {
+      if (rule.pattern.test(term) && !rule.need.test(pool)) return false;
+    }
+
+    const han = term.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+    const domainHit = han.filter((h) => pool.includes(h.toLowerCase()));
+
+    // AI 高流量词：须与材料/产品理解有明确语义重叠，不能纯靠模型「联想行业」
+    if (k.category === "aiTraffic") {
+      if (domainHit.length >= 1) return true;
+      if (tags.length > 0 && han.some((h) => tags.includes(h))) return true;
+      return false;
+    }
+
     // documented 必须在材料中有依据
     if (k.category === "documented") {
       return (
@@ -230,12 +419,6 @@ export function filterKeywordsByUnderstanding(
     }
 
     // 扩展类：至少与 domainTags 或 coreCapabilities 有语义关联
-    const tags = understanding.domainTags.join(" ").toLowerCase();
-    const caps = understanding.coreCapabilities.join(" ").toLowerCase();
-    const pains = understanding.corePainPoints.join(" ").toLowerCase();
-    const pool = `${domainCorpus}\n${tags}\n${caps}\n${pains}`;
-
-    const han = term.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
     if (han.some((h) => pool.includes(h.toLowerCase()))) return true;
 
     const en = term.match(/[a-z0-9]{3,}/gi) ?? [];

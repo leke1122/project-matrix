@@ -17,6 +17,8 @@
 ## v0.2
 
 - [x] AI API：项目关键词提取 + 小红书搜索（xiaohongshu-mcp）+ 爆款结构报告
+- [x] 产品思路文档 [PRODUCT-VISION.md](./PRODUCT-VISION.md)（统一调研→生成→主号手发）
+- [x] 小红书防风控：调研后不登出、不自动拉码、风控冷却提示
 - [ ] Playwright 截图任务：`matrix_capture_screenshots --url http://localhost:5173`
 - [ ] 控制台内上传配图、编辑 Markdown 后保存
 - [ ] 封面图 HTML→PNG（复用 xiaohongshu-mcp 思路）

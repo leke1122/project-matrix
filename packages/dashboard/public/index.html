@@ -30,6 +30,14 @@
         >
           API 检测中…
         </button>
+        <button
+          type="button"
+          id="xhsMcpStatusBadge"
+          class="xhs-mcp-badge idle"
+          title="调研小号 MCP 登录状态"
+        >
+          小红书 MCP · 未连接
+        </button>
         <span class="header-divider" aria-hidden="true"></span>
         <span id="statusDot" class="status-dot" title="本地服务状态"></span>
         <span id="statusText" class="status-text">连接中…</span>
@@ -62,15 +70,22 @@
           </div>
           <p class="workflow-step">步骤 2 · 生成调研报告（显示在右侧）</p>
           <label class="research-option">
-            <input type="checkbox" id="useXhsMcp" />
-            <span>调研小号 · 仅搜样本（限频，完成后退出登录）</span>
+            <input type="checkbox" id="fastResearch" checked />
+            <span>快速调研（推荐 · 约 4 词 / 少等批间 · 8～15 分钟）</span>
           </label>
-          <p id="xhsMcpHint" class="hint xhs-mcp-hint">未勾选：纯 AI 分析。勾选：小号 MCP 搜笔记，不发布</p>
+          <label class="research-option">
+            <input type="checkbox" id="useXhsMcp" />
+            <span>调研小号 · 仅搜样本（登录一次、勿反复扫码；主号请手动发）</span>
+          </label>
+          <p id="xhsMcpHint" class="hint xhs-mcp-hint">未勾选：纯 AI。勾选：用小号 MCP 搜笔记，不代替主号发布</p>
           <div id="xhsMcpLoginBox" class="xhs-mcp-login hidden">
             <p id="xhsMcpLoginMsg" class="hint"></p>
             <div class="xhs-mcp-actions">
+              <button type="button" id="btnXhsStart" class="btn primary sm">启动调研小号 MCP</button>
               <button type="button" id="btnXhsRefresh" class="btn ghost sm">刷新状态</button>
+              <button type="button" id="btnXhsLoginWindow" class="btn ghost sm">打开登录窗口</button>
               <button type="button" id="btnXhsQrcode" class="btn ghost sm">获取登录二维码</button>
+              <button type="button" id="btnXhsClearCookies" class="btn ghost sm">清除登录缓存</button>
             </div>
             <img id="xhsQrcodeImg" class="xhs-qrcode hidden" alt="小红书登录二维码" />
           </div>
@@ -85,13 +100,16 @@
             <h2>卖点列表</h2>
             <button type="button" id="btnPlanAll" class="btn ghost sm">批量规划</button>
           </div>
-          <p class="hint sp-hint">置顶「全功能概览」适合一篇讲完</p>
+          <p class="hint sp-hint">扫描后仅保留一条「全功能概览」，适合一篇讲完整个项目</p>
           <ul id="sellingPoints" class="sp-list"></ul>
         </section>
 
         <section>
-          <h2>活动队列</h2>
-          <button type="button" id="btnRefreshCampaigns" class="btn ghost sm">刷新</button>
+          <div class="section-head">
+            <h2>活动队列</h2>
+            <button type="button" id="btnRefreshCampaigns" class="btn ghost sm">刷新</button>
+          </div>
+          <p class="hint">点击活动查看详情；列表右侧可删除</p>
           <ul id="campaignList" class="campaign-list"></ul>
         </section>
 
@@ -139,7 +157,10 @@
             <div class="detail-actions">
               <span id="badgeStatus" class="badge">planned</span>
               <button type="button" id="btnGenerate" class="btn primary">生成草稿</button>
-              <button type="button" id="btnPublish" class="btn warn">确认发布</button>
+              <button type="button" id="btnDeleteCampaign" class="btn ghost sm danger-text">删除活动</button>
+              <button type="button" id="btnPublish" class="btn ghost sm" title="默认请用各平台主号 App 手动发布；此处仅草稿箱/MCP 可选">
+                可选：推草稿箱
+              </button>
             </div>
           </div>
 

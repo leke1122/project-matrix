@@ -14,6 +14,7 @@ import {
   loadCampaigns,
   listScreenArcRecordings,
   planBatchCampaigns,
+  deleteCampaign,
   publishToWechatDraft,
   publishToXiaohongshu,
   resolveScreenArcConfig,
@@ -25,11 +26,19 @@ import {
   detectLlmProviderId,
   runLlmSelfTest,
   resolveSelfTestLlmInput,
+  preflightLlmFromConfig,
   getXhsMcpStatus,
   fetchXhsLoginQrcode,
+  clearXhsMcpCookies,
 } from "@project-matrix/core";
 import type { PlatformId } from "@project-matrix/core";
 import { pickWindowsFolder } from "./pick-folder.js";
+import {
+  getManagedXhsMcpPid,
+  launchXhsLoginWindow,
+  resolveXhsMcpInstallPaths,
+  startXhsMcpService,
+} from "./xhs-mcp-process.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MATRIX_ROOT = process.env.PROJECT_MATRIX_ROOT ?? path.resolve(__dirname, "..", "..", "..");
@@ -141,7 +150,20 @@ app.get("/api/xhs-mcp/status", async (_req, res) => {
     const config = await loadConfig(MATRIX_ROOT);
     const mcpUrl = resolveXhsResearchMcpUrl(config);
     const status = await getXhsMcpStatus(mcpUrl);
-    res.json(status);
+    const paths = resolveXhsMcpInstallPaths(config);
+    const mode = getXhsResearchMode(config);
+    res.json({
+      ...status,
+      installDir: paths.installDir,
+      exePath: paths.exePath,
+      exeExists: existsSync(paths.exePath),
+      researchLimits: {
+        maxSearchesPerRun: mode.maxSearchesPerRun,
+        delayBetweenSearchesMs: mode.delayBetweenSearchesMs,
+        batchPauseMs: mode.batchPauseMs,
+        maxTotalKeywordSearches: mode.maxTotalKeywordSearches,
+      },
+    });
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
   }
@@ -153,6 +175,62 @@ app.post("/api/xhs-mcp/qrcode", async (_req, res) => {
     const mcpUrl = resolveXhsResearchMcpUrl(config);
     const result = await fetchXhsLoginQrcode(mcpUrl);
     res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+/** 打开 xiaohongshu-login 图形窗口扫码（API 二维码被 Defender 拦截时使用） */
+app.post("/api/xhs-mcp/login-window", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const result = launchXhsLoginWindow(config);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.post("/api/xhs-mcp/clear-cookies", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const mcpUrl = resolveXhsResearchMcpUrl(config);
+    const result = await clearXhsMcpCookies(mcpUrl);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+/** 启动本机 xiaohongshu-mcp 进程（调研小号） */
+app.post("/api/xhs-mcp/start", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const mcpUrl = resolveXhsResearchMcpUrl(config);
+    const paths = resolveXhsMcpInstallPaths(config);
+    const started = await startXhsMcpService(config);
+    const status = started.online
+      ? await getXhsMcpStatus(mcpUrl)
+      : await getXhsMcpStatus(mcpUrl).catch(() => null);
+
+    // 启动时不自动拉二维码，避免连续请求触发小红书「Requests too frequent」
+    const qrcode = undefined;
+
+    const mode = getXhsResearchMode(config);
+    res.json({
+      ...started,
+      status,
+      qrcode,
+      managedPid: getManagedXhsMcpPid(),
+      installDir: paths.installDir,
+      exePath: paths.exePath,
+      researchLimits: {
+        maxSearchesPerRun: mode.maxSearchesPerRun,
+        delayBetweenSearchesMs: mode.delayBetweenSearchesMs,
+        batchPauseMs: mode.batchPauseMs,
+        maxTotalKeywordSearches: mode.maxTotalKeywordSearches,
+      },
+    });
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
   }
@@ -208,7 +286,26 @@ app.get("/api/research/latest", async (req, res) => {
   }
 });
 
+/** 调研前自检：使用已保存的 API 配置（轻量对话 + 可选余额） */
+app.post("/api/llm/preflight", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const result = await preflightLlmFromConfig(config);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({
+      ok: false,
+      summary: messageOf(e),
+      connection: { ok: false, latencyMs: 0, error: messageOf(e) },
+      balance: { status: "error", message: "未检测" },
+    });
+  }
+});
+
 app.post("/api/research/viral", async (req, res) => {
+  const RESEARCH_HTTP_TIMEOUT_MS = 65 * 60_000;
+  req.setTimeout(RESEARCH_HTTP_TIMEOUT_MS);
+  res.setTimeout(RESEARCH_HTTP_TIMEOUT_MS);
   try {
     const projectRoot = String(req.body?.projectRoot ?? "");
     if (!projectRoot) {
@@ -217,12 +314,20 @@ app.post("/api/research/viral", async (req, res) => {
     }
     const config = await loadConfig(MATRIX_ROOT);
     const useXhsMcp = parseRequestBool(req.body?.useXhsMcp);
+    const fastRaw = req.body?.fastMode;
+    const fastMode =
+      fastRaw === false || fastRaw === "false"
+        ? false
+        : fastRaw === true || fastRaw === "true"
+          ? true
+          : config.research?.fastMode !== false;
     const result = await runViralResearch({
       projectRoot,
       matrixRoot: MATRIX_ROOT,
       config,
       maxKeywords: Number(req.body?.maxKeywords) || config.research?.maxKeywords,
       useXhsMcp,
+      fastMode,
     });
     const markdown = await readFile(result.markdownPath, "utf-8");
     res.json({
@@ -236,6 +341,7 @@ app.post("/api/research/viral", async (req, res) => {
       xhsMcpRequested: result.report.xhsMcpRequested,
       xhsMcpEnabled: result.report.xhsMcpEnabled,
       generatedAt: result.report.generatedAt,
+      topicValidation: result.report.topicValidation,
     });
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
@@ -339,6 +445,28 @@ app.get("/api/campaigns", async (req, res) => {
       sellingPointSummary: spMap.get(c.sellingPointId)?.summary ?? "",
     }));
     res.json(enriched);
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.post("/api/campaigns/delete", async (req, res) => {
+  try {
+    const projectRoot = String(req.body?.projectRoot ?? "");
+    const campaignId = String(req.body?.campaignId ?? "");
+    if (!projectRoot || !campaignId) {
+      res.status(400).json({ error: "projectRoot and campaignId required" });
+      return;
+    }
+    const config = await loadConfig(MATRIX_ROOT);
+    const result = await deleteCampaign({
+      projectRoot,
+      campaignId,
+      matrixRoot: MATRIX_ROOT,
+      outputDirRel: config.workflow.outputDir,
+      removeOutput: req.body?.removeOutput !== false,
+    });
+    res.json(result);
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
   }
@@ -565,10 +693,22 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   const url = `http://127.0.0.1:${PORT}`;
   console.log(`\n  Project Matrix 控制台\n  ${url}\n  根目录: ${MATRIX_ROOT}\n`);
   if (process.platform === "win32" && process.env.MATRIX_OPEN_BROWSER !== "0") {
     exec(`cmd /c start "" "${url}"`);
   }
+});
+
+server.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(
+      `\n[错误] 端口 ${PORT} 已被占用。\n` +
+        `  请关闭旧控制台窗口，或运行 stop-dashboard.bat，或设置环境变量 MATRIX_UI_PORT=3921 后重试。\n`
+    );
+  } else {
+    console.error("\n[错误] 服务启动失败:", err.message);
+  }
+  process.exit(1);
 });

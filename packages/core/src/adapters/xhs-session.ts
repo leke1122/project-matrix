@@ -64,38 +64,96 @@ export async function searchKeywordsWithSafety(input: {
     searchWarning?: string;
   }>;
   sessionEnd?: { ok: boolean; message: string };
+  batchesCompleted?: number;
 }> {
-  const delay = Math.max(input.delayMs ?? 8_000, 3_000);
-  const maxKw = Math.min(input.maxKeywords ?? 4, input.keywords.length);
-  const keywords = input.keywords.slice(0, maxKw);
+  return searchKeywordsInBatches({
+    mcpUrl: input.mcpUrl,
+    keywords: input.keywords.slice(0, input.maxKeywords ?? input.keywords.length),
+    batchSize: input.maxKeywords ?? 3,
+    delayWithinBatchMs: input.delayMs ?? 12_000,
+    batchPauseMs: 0,
+    logoutAfter: input.logoutAfter,
+    searchFn: input.searchFn,
+  });
+}
+
+/** 分批搜索全部关键词：每批 batchSize 个，批间暂停 batchPauseMs */
+export async function searchKeywordsInBatches(input: {
+  mcpUrl: string;
+  keywords: string[];
+  batchSize: number;
+  delayWithinBatchMs: number;
+  batchPauseMs: number;
+  logoutAfter?: boolean;
+  searchFn: (
+    keyword: string
+  ) => Promise<{ notes: unknown[]; warning?: string; source?: string }>;
+}): Promise<{
+  samples: Array<{
+    keyword: string;
+    notes: unknown[];
+    searchWarning?: string;
+  }>;
+  sessionEnd?: { ok: boolean; message: string };
+  batchesCompleted: number;
+}> {
+  const batchSize = Math.max(1, input.batchSize);
+  const delayWithin = Math.max(input.delayWithinBatchMs ?? 12_000, 8_000);
+  const batchPause = Math.max(input.batchPauseMs ?? 45_000, 15_000);
+  const keywords = input.keywords.filter(Boolean);
   const samples: Array<{
     keyword: string;
     notes: unknown[];
     searchWarning?: string;
   }> = [];
 
+  let batchesCompleted = 0;
+
   for (let i = 0; i < keywords.length; i++) {
-    const kw = keywords[i];
     if (i > 0) {
-      await sleep(delay);
+      if (i % batchSize === 0) {
+        batchesCompleted++;
+        await sleep(batchPause);
+      } else {
+        await sleep(delayWithin);
+      }
     }
+
+    const kw = keywords[i];
     const { notes, warning } = await input.searchFn(kw);
+    const batchNum = Math.floor(i / batchSize) + 1;
     samples.push({
       keyword: kw,
       notes,
       searchWarning:
         warning ??
-        (i === 0 ? undefined : `距上一词等待 ${Math.round(delay / 1000)}s 后搜索`),
+        (i > 0 && i % batchSize === 0
+          ? `第 ${batchNum} 批开始（批间等待 ${Math.round(batchPause / 1000)}s）`
+          : i > 0
+            ? `距上一词等待 ${Math.round(delayWithin / 1000)}s`
+            : undefined),
     });
+  }
+
+  if (keywords.length > 0) {
+    batchesCompleted = Math.ceil(keywords.length / batchSize);
   }
 
   let sessionEnd: { ok: boolean; message: string } | undefined;
   if (input.logoutAfter) {
     await sleep(2_000);
-    sessionEnd = await logoutXhsMcp(input.mcpUrl);
+    const hasNotes = samples.some((s) => s.notes.length > 0);
+    if (hasNotes) {
+      sessionEnd = await logoutXhsMcp(input.mcpUrl);
+    } else {
+      sessionEnd = {
+        ok: false,
+        message: "未获取到样本，已跳过清除登录态，便于排查后重试。",
+      };
+    }
   }
 
-  return { samples, sessionEnd };
+  return { samples, sessionEnd, batchesCompleted };
 }
 
 export { sleep };

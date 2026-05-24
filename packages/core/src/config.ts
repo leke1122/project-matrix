@@ -27,17 +27,25 @@ const ConfigSchema = z.object({
           researchMcpUrl: z.string().default(""),
           /** 发布专用 MCP（可选；建议主号手动发，不用 MCP） */
           publishMcpUrl: z.string().default(""),
+          /** 本机 xiaohongshu-mcp 安装目录（Windows 二进制） */
+          mcpInstallDir: z.string().default("E:\\tools\\xiaohongshu-mcp"),
+          /** MCP 主程序文件名 */
+          mcpExecutable: z.string().default("xiaohongshu-mcp-windows-amd64.exe"),
           defaultTags: z.array(z.string()).default([]),
           researchMode: z
             .object({
               /** 调研流程仅搜索，禁止走 MCP 发布 */
               searchOnly: z.boolean().default(true),
-              /** 每次关键词搜索间隔（毫秒） */
-              delayBetweenSearchesMs: z.number().default(8_000),
-              /** 单次调研最多搜几个词 */
-              maxSearchesPerRun: z.number().default(4),
-              /** 调研结束后清除 MCP cookies（小号需重新扫码） */
-              logoutAfterResearch: z.boolean().default(true),
+              /** 每次关键词搜索间隔（毫秒）— 建议 ≥12s 降低风控 */
+              delayBetweenSearchesMs: z.number().default(12_000),
+              /** 每批最多搜几个词 */
+              maxSearchesPerRun: z.number().default(3),
+              /** 批次之间的暂停（毫秒），关键词超过一批时使用 */
+              batchPauseMs: z.number().default(45_000),
+              /** 单次调研最多搜索多少个词（含分批） */
+              maxTotalKeywordSearches: z.number().default(12),
+              /** 调研结束后清除 MCP cookies；默认 false，避免每次调研都要重新扫码触发风控 */
+              logoutAfterResearch: z.boolean().default(false),
             })
             .default({}),
         })
@@ -93,6 +101,20 @@ const ConfigSchema = z.object({
     .object({
       maxKeywords: z.number().default(5),
       maxNotesPerKeyword: z.number().default(12),
+      /** 调研时对 Top 样本拉取笔记详情（更长正文）的次数上限；快速模式为 0 */
+      maxNoteDetailFetches: z.number().default(4),
+      /** 快速调研：少搜词、合并 AI 轮次，默认开启 */
+      fastMode: z.boolean().default(true),
+      /** redbook topics 校验（需本机安装 redbook CLI） */
+      redbookTopics: z
+        .object({
+          enabled: z.boolean().default(true),
+          /** 0 = 按 fastMode 自动（快速 2 / 完整 3） */
+          maxKeywords: z.number().default(0),
+          timeoutPerKeywordMs: z.number().default(12_000),
+          totalBudgetMs: z.number().default(22_000),
+        })
+        .default({}),
     })
     .default({}),
 });
@@ -198,8 +220,65 @@ export function getXhsResearchMode(config: MatrixConfig) {
   const rm = config.platforms?.xiaohongshu?.researchMode;
   return {
     searchOnly: rm?.searchOnly !== false,
-    delayBetweenSearchesMs: rm?.delayBetweenSearchesMs ?? 8_000,
-    maxSearchesPerRun: rm?.maxSearchesPerRun ?? 4,
+    delayBetweenSearchesMs: rm?.delayBetweenSearchesMs ?? 12_000,
+    maxSearchesPerRun: rm?.maxSearchesPerRun ?? 3,
+    batchPauseMs: rm?.batchPauseMs ?? 45_000,
+    maxTotalKeywordSearches: rm?.maxTotalKeywordSearches ?? 12,
     logoutAfterResearch: rm?.logoutAfterResearch !== false,
+  };
+}
+
+export interface ResearchRuntimeOptions {
+  fastMode: boolean;
+  searchOnly: boolean;
+  delayBetweenSearchesMs: number;
+  maxSearchesPerRun: number;
+  batchPauseMs: number;
+  maxTotalKeywordSearches: number;
+  logoutAfterResearch: boolean;
+  maxNotesPerKeyword: number;
+  maxNoteDetailFetches: number;
+  redbookTopicMaxKeywords: number;
+  redbookTopicsEnabled: boolean;
+}
+
+/** 根据 fastMode 合并 config，快速模式显著缩短 MCP + LLM 时间 */
+export function resolveResearchRuntimeOptions(
+  config: MatrixConfig,
+  fastMode?: boolean
+): ResearchRuntimeOptions {
+  const base = getXhsResearchMode(config);
+  const fast = fastMode ?? config.research?.fastMode !== false;
+  const notesPerKw = config.research?.maxNotesPerKeyword ?? 12;
+  const detailFetches = config.research?.maxNoteDetailFetches ?? 4;
+  const rb = config.research?.redbookTopics;
+  const rbMax =
+    rb?.maxKeywords && rb.maxKeywords > 0
+      ? rb.maxKeywords
+      : fast
+        ? 2
+        : 3;
+
+  if (!fast) {
+    return {
+      fastMode: false,
+      ...base,
+      maxNotesPerKeyword: notesPerKw,
+      maxNoteDetailFetches: detailFetches,
+      redbookTopicMaxKeywords: rbMax,
+      redbookTopicsEnabled: rb?.enabled !== false,
+    };
+  }
+
+  return {
+    fastMode: true,
+    ...base,
+    maxTotalKeywordSearches: Math.min(base.maxTotalKeywordSearches, 4),
+    batchPauseMs: Math.min(base.batchPauseMs, 20_000),
+    delayBetweenSearchesMs: Math.min(base.delayBetweenSearchesMs, 10_000),
+    maxNotesPerKeyword: Math.min(notesPerKw, 5),
+    maxNoteDetailFetches: 0,
+    redbookTopicMaxKeywords: rbMax,
+    redbookTopicsEnabled: rb?.enabled !== false,
   };
 }

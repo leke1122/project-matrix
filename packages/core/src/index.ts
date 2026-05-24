@@ -5,12 +5,13 @@ export {
   resolveXhsResearchMcpUrl,
   resolveXhsPublishMcpUrl,
   getXhsResearchMode,
+  resolveResearchRuntimeOptions,
 } from "./config.js";
 export * from "./scan.js";
 export * from "./overview.js";
 export * from "./generate.js";
 export * from "./queue.js";
-export { loadCampaigns, saveCampaigns, planBatchCampaigns } from "./queue.js";
+export { loadCampaigns, saveCampaigns, planBatchCampaigns, deleteCampaign, resolveCampaignOutputDir } from "./queue.js";
 export {
   createCampaignBrief,
   runGenerateForCampaign,
@@ -28,5 +29,6 @@ export {
   probeXhsMcp,
   getXhsMcpStatus,
   fetchXhsLoginQrcode,
+  clearXhsMcpCookies,
 } from "./adapters/xhs-search.js";
 export type { XhsMcpStatus } from "./adapters/xhs-search.js";

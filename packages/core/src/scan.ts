@@ -141,10 +141,10 @@ export async function scanProject(rootPath: string): Promise<{
     readmeExcerpt: readme.slice(0, 1500),
   };
 
-  const sellingPoints =
-    features.length > 0
-      ? [buildOverviewSellingPoint(meta, features), ...features]
-      : features;
+  /** 卖点列表只保留一条「全功能概览」，细分能力写入其 evidence */
+  const sellingPoints: SellingPoint[] = [
+    buildOverviewSellingPoint(meta, features),
+  ];
 
   return { meta, sellingPoints };
 }

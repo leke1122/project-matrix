@@ -33,7 +33,7 @@ export function buildOverviewSellingPoint(
   return {
     id: OVERVIEW_SELLING_POINT_ID,
     kind: "overview",
-    title: `${meta.name} · 全功能概览`,
+    title: "全功能概览",
     summary,
     evidence:
       detailBullets.length > 0

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CampaignRecord, PlatformId, SellingPoint } from "./types.js";
@@ -53,4 +53,44 @@ export async function planBatchCampaigns(input: {
 
   await saveCampaigns(input.projectRoot, [...existing, ...planned]);
   return planned;
+}
+
+export function resolveCampaignOutputDir(
+  matrixRoot: string,
+  outputDirRel: string,
+  campaignId: string
+): string {
+  return path.resolve(matrixRoot, outputDirRel, campaignId);
+}
+
+/** 从队列移除活动，可选删除 matrix 下的草稿输出目录 */
+export async function deleteCampaign(input: {
+  projectRoot: string;
+  campaignId: string;
+  matrixRoot?: string;
+  outputDirRel?: string;
+  removeOutput?: boolean;
+}): Promise<{ deleted: boolean; campaignId: string }> {
+  const campaigns = await loadCampaigns(input.projectRoot);
+  const next = campaigns.filter((c) => c.campaignId !== input.campaignId);
+  if (next.length === campaigns.length) {
+    throw new Error(`Campaign not found: ${input.campaignId}`);
+  }
+  await saveCampaigns(input.projectRoot, next);
+
+  if (input.removeOutput !== false && input.matrixRoot && input.outputDirRel) {
+    const outputDir = resolveCampaignOutputDir(
+      input.matrixRoot,
+      input.outputDirRel,
+      input.campaignId
+    );
+    const nestedLegacy = path.join(outputDir, input.campaignId);
+    for (const dir of [nestedLegacy, outputDir]) {
+      if (existsSync(dir)) {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  }
+
+  return { deleted: true, campaignId: input.campaignId };
 }

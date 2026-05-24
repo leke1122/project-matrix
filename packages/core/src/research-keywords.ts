@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { ProjectMeta, SellingPoint } from "./types.js";
 
 export interface PlatformKeyword {
@@ -101,18 +102,36 @@ export function extractSeedKeywords(
     }
   }
 
-  if (meta.name && meta.name.length >= 2) {
-    const name = meta.name.replace(/[-_]/g, " ").trim();
-    if (name.length >= 2 && !seen.has(name.toLowerCase())) {
-      seeds.unshift({
-        term: name.slice(0, 24),
-        platform: "xiaohongshu",
-        reason: "项目名称",
-      });
-    }
-  }
+  return filterOutProjectFolderNames(seeds, meta.rootPath).slice(0, 10);
+}
 
-  return seeds.slice(0, 10);
+/** 排除项目文件夹名、仓库代号等无搜索价值的词 */
+export function filterOutProjectFolderNames(
+  keywords: PlatformKeyword[],
+  projectRoot: string
+): PlatformKeyword[] {
+  const folder = path.basename(projectRoot).toLowerCase();
+  const folderNorm = folder.replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+
+  return keywords.filter((k) => {
+    const term = k.term.trim();
+    if (!term) return false;
+    const t = term.toLowerCase();
+    const tNorm = t.replace(/[^a-z0-9\u4e00-\u9fff]/g, "");
+
+    if (t === folder || tNorm === folderNorm) return false;
+
+    // 纯英文短代号且与文件夹名一致（如 dwdz）
+    if (
+      /^[a-z0-9_-]{2,12}$/i.test(term) &&
+      !/[\u4e00-\u9fff]/.test(term) &&
+      (t === folder || folder.startsWith(t) || t === folderNorm)
+    ) {
+      return false;
+    }
+
+    return true;
+  });
 }
 
 /** 过滤 LLM 幻觉：关键词须与项目材料相关，且不得引入材料中未出现的竞品/历史项目词 */

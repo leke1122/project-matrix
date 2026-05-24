@@ -12,12 +12,24 @@
     "xiaohongshu": {
       "enabled": true,
       "mcpUrl": "http://127.0.0.1:18060",
+      "researchMcpUrl": "http://127.0.0.1:18060",
+      "publishMcpUrl": "",
+      "mcpInstallDir": "E:\\tools\\xiaohongshu-mcp",
+      "mcpExecutable": "xiaohongshu-mcp-windows-amd64.exe",
       "defaultTags": [
         "WPS多维表",
         "报价系统",
         "PWA",
         "数字化"
-      ]
+      ],
+      "researchMode": {
+        "searchOnly": true,
+        "delayBetweenSearchesMs": 12000,
+        "maxSearchesPerRun": 3,
+        "batchPauseMs": 45000,
+        "maxTotalKeywordSearches": 12,
+        "logoutAfterResearch": false
+      }
     },
     "wechat": {
       "enabled": true,
@@ -56,6 +68,7 @@
   },
   "research": {
     "maxKeywords": 5,
-    "maxNotesPerKeyword": 12
+    "maxNotesPerKeyword": 12,
+    "maxNoteDetailFetches": 6
   }
 }

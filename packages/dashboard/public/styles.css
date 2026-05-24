@@ -104,6 +104,38 @@ body {
   color: #e7c49b;
 }
 
+.xhs-mcp-badge {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.75rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  cursor: default;
+  font-family: inherit;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.xhs-mcp-badge.ready {
+  border-color: #2d6a4f;
+  background: #0f1a14;
+  color: #9be7b4;
+}
+
+.xhs-mcp-badge.idle {
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.xhs-mcp-badge.error {
+  border-color: #6b3030;
+  background: #1a1010;
+  color: #f5a8a8;
+}
+
 .view-page.hidden {
   display: none !important;
 }
@@ -327,6 +359,11 @@ label {
   display: none;
 }
 
+.xhs-defender-warn {
+  color: var(--warn);
+  line-height: 1.45;
+}
+
 .settings-select {
   width: 100%;
   box-sizing: border-box;
@@ -480,13 +517,41 @@ h2 {
 .campaign-item {
   display: flex;
   gap: 0.5rem;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: space-between;
   padding: 0.55rem 0.6rem;
   border-radius: var(--radius);
   border: 1px solid transparent;
-  cursor: pointer;
   margin-bottom: 0.35rem;
   background: var(--bg);
+}
+
+.campaign-item-body {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  margin: 0;
+}
+
+.campaign-delete {
+  flex-shrink: 0;
+  color: var(--danger);
+  border-color: #4a3035;
+}
+
+.campaign-delete:hover {
+  color: #ffb4b4;
+  border-color: var(--danger);
+}
+
+.btn.danger-text {
+  color: var(--danger);
+  border-color: #4a3035;
+}
+
+.btn.danger-text:hover {
+  color: #ffb4b4;
+  border-color: var(--danger);
 }
 
 .sp-item:hover,
