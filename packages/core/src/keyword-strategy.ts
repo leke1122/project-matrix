@@ -86,7 +86,7 @@ function normalizeExpandedKeywords(raw: unknown): ExpandedKeyword[] {
         trafficHint: String(o.trafficHint ?? o.traffic ?? "").slice(0, 20) || undefined,
       };
     })
-    .filter((k): k is ExpandedKeyword => k !== null);
+    .filter((k) => k !== null) as ExpandedKeyword[];
 }
 
 /** 阶段 1：从材料归纳产品理解（功能、用户、痛点、场景） */

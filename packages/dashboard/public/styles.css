@@ -294,6 +294,39 @@ label {
   margin-bottom: 0.15rem;
 }
 
+.xhs-mcp-login {
+  margin: 0.35rem 0 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(91, 141, 239, 0.06);
+}
+
+.xhs-mcp-login .hint {
+  margin: 0 0 0.45rem;
+  line-height: 1.4;
+}
+
+.xhs-mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.xhs-qrcode {
+  display: block;
+  width: 168px;
+  height: 168px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+
+.xhs-qrcode.hidden {
+  display: none;
+}
+
 .settings-select {
   width: 100%;
   box-sizing: border-box;

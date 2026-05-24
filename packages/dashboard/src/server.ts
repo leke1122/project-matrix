@@ -8,7 +8,6 @@ import {
   attachVideoToCampaign,
   loadConfig,
   saveLlmSettings,
-  resolveXhsMcpUrl,
   resolveXhsResearchMcpUrl,
   resolveXhsPublishMcpUrl,
   getXhsResearchMode,
@@ -26,7 +25,8 @@ import {
   detectLlmProviderId,
   runLlmSelfTest,
   resolveSelfTestLlmInput,
-  probeXhsMcp,
+  getXhsMcpStatus,
+  fetchXhsLoginQrcode,
 } from "@project-matrix/core";
 import type { PlatformId } from "@project-matrix/core";
 import { pickWindowsFolder } from "./pick-folder.js";
@@ -139,9 +139,20 @@ function parseRequestBool(v: unknown): boolean {
 app.get("/api/xhs-mcp/status", async (_req, res) => {
   try {
     const config = await loadConfig(MATRIX_ROOT);
-    const mcpUrl = resolveXhsMcpUrl(config);
-    const online = await probeXhsMcp(mcpUrl);
-    res.json({ online, mcpUrl });
+    const mcpUrl = resolveXhsResearchMcpUrl(config);
+    const status = await getXhsMcpStatus(mcpUrl);
+    res.json(status);
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.post("/api/xhs-mcp/qrcode", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const mcpUrl = resolveXhsResearchMcpUrl(config);
+    const result = await fetchXhsLoginQrcode(mcpUrl);
+    res.json(result);
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
   }

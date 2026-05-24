@@ -33,16 +33,13 @@ if not exist "node_modules\" (
   if errorlevel 1 goto :failed
 )
 
-if not exist "packages\core\dist\index.js" (
-  echo [2/3] 正在编译项目...
-  call npm run build
-  if errorlevel 1 goto :failed
-)
+echo [2/3] 正在编译项目（确保勾选调研小号等功能生效）...
+call npm run build
+if errorlevel 1 goto :failed
 
 if not exist "packages\dashboard\dist\server.js" (
-  echo [2/3] 正在编译控制台...
-  call npm run build -w @project-matrix/dashboard
-  if errorlevel 1 goto :failed
+  echo [错误] 编译后未找到 server.js
+  goto :failed
 )
 
 echo [3/3] 启动服务 http://127.0.0.1:%MATRIX_UI_PORT%

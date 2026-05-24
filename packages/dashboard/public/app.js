@@ -13,6 +13,7 @@ const state = {
   llmProviders: [],
   llmUiInited: false,
   currentView: "workspace",
+  xhsMcpStatus: null,
 };
 
 function switchView(view) {
@@ -364,7 +365,7 @@ function showResearchResult(data) {
     banner = `<p class="report-cache-banner">这是 <strong>${when}</strong> 的历史报告。若刚勾选 MCP，请重新点「AI 爆款调研」生成新报告。</p>`;
   }
   if (data.xhsMcpRequested && !data.xhsMcpEnabled && !data.fromCache) {
-    banner += `<p class="report-cache-banner warn">已勾选 xiaohongshu-mcp，但未连上服务。请先启动 MCP（默认 http://127.0.0.1:18060）后重试。</p>`;
+    banner += `<p class="report-cache-banner warn">已勾选调研小号，但 MCP 未连接或未登录，本次无小红书样本。请启动 MCP、扫码后重新调研。</p>`;
   }
   $("#tabResearch").innerHTML =
     banner +
@@ -408,22 +409,103 @@ function getUseXhsMcp() {
   return $("#useXhsMcp")?.checked === true;
 }
 
-async function updateXhsMcpHint() {
+function setXhsLoginBoxVisible(show) {
+  $("#xhsMcpLoginBox")?.classList.toggle("hidden", !show);
+}
+
+async function refreshXhsMcpStatus() {
   const hint = $("#xhsMcpHint");
-  if (!hint) return;
+  const msgEl = $("#xhsMcpLoginMsg");
+  if (!hint) return null;
+
   if (!getUseXhsMcp()) {
+    setXhsLoginBoxVisible(false);
     hint.textContent = "未勾选：纯 AI 分析。勾选：小号 MCP 仅搜样本，不发布";
-    return;
+    state.xhsMcpStatus = null;
+    return null;
   }
-  hint.textContent = "已勾选：小号 MCP · 限频搜索 · 结束清除登录态…";
+
+  setXhsLoginBoxVisible(true);
+  hint.textContent = "正在检测小号 MCP…";
+  if (msgEl) msgEl.textContent = "";
+
   try {
     const data = await api("/api/xhs-mcp/status");
-    hint.textContent = data.online
-      ? `小号 MCP 在线 · 单次最多搜 4 词 · 间隔约 8 秒 · 结束后退出登录`
-      : `MCP 未连接（${data.mcpUrl}），请先启动小号实例并扫码`;
-  } catch {
-    hint.textContent = "勾选后将尝试连接本机 xiaohongshu-mcp";
+    state.xhsMcpStatus = data;
+    const url = data.mcpUrl || "http://127.0.0.1:18060";
+
+    if (!data.online) {
+      hint.textContent = `MCP 未连接（${url}）`;
+      if (msgEl) {
+        msgEl.textContent =
+          data.hint ||
+          "请先启动 xiaohongshu-mcp，再点「刷新状态」或「获取登录二维码」扫码。";
+      }
+    } else if (!data.loggedIn) {
+      hint.textContent = `MCP 在线 · 未登录（${url}）`;
+      if (msgEl) {
+        msgEl.textContent =
+          data.message ||
+          "请点「获取登录二维码」，用小红书 App 扫码后再开始调研。";
+      }
+    } else {
+      hint.textContent = `小号 MCP 已登录 · ${url}`;
+      if (msgEl) {
+        msgEl.textContent = "登录正常。调研将限频搜样本，结束后自动退出登录。";
+      }
+      $("#xhsQrcodeImg")?.classList.add("hidden");
+    }
+    return data;
+  } catch (e) {
+    hint.textContent = "MCP 状态检测失败（请 npm run build 后重启控制台）";
+    if (msgEl) msgEl.textContent = e?.message || String(e);
+    state.xhsMcpStatus = null;
+    return null;
   }
+}
+
+async function loadXhsQrcode() {
+  const btn = $("#btnXhsQrcode");
+  const prev = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "获取中…";
+  }
+  try {
+    const data = await api("/api/xhs-mcp/qrcode", { method: "POST" });
+    const msgEl = $("#xhsMcpLoginMsg");
+    const img = $("#xhsQrcodeImg");
+
+    if (data.alreadyLoggedIn) {
+      toast("已登录，无需扫码");
+      if (msgEl) msgEl.textContent = data.message || "当前已登录";
+      img?.classList.add("hidden");
+      await refreshXhsMcpStatus();
+      return;
+    }
+
+    if (data.imageDataUrl && img) {
+      img.src = data.imageDataUrl;
+      img.classList.remove("hidden");
+      if (msgEl) {
+        msgEl.textContent =
+          data.message || "请用小红书 App 扫码，完成后点「刷新状态」。";
+      }
+      toast("二维码已显示，请扫码登录");
+    } else {
+      toast(data.message || "未能获取二维码", true);
+      if (msgEl) msgEl.textContent = data.message || "未能获取二维码";
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prev;
+    }
+  }
+}
+
+async function updateXhsMcpHint() {
+  await refreshXhsMcpStatus();
 }
 
 function initXhsMcpOption() {
@@ -434,6 +516,12 @@ function initXhsMcpOption() {
     localStorage.setItem(XHS_MCP_KEY, el.checked ? "1" : "0");
     updateXhsMcpHint();
   });
+  $("#btnXhsRefresh")?.addEventListener("click", () =>
+    refreshXhsMcpStatus().catch((e) => toast(e.message, true))
+  );
+  $("#btnXhsQrcode")?.addEventListener("click", () =>
+    loadXhsQrcode().catch((e) => toast(e.message, true))
+  );
   updateXhsMcpHint();
 }
 
@@ -450,6 +538,21 @@ async function runViralResearch() {
   }
 
   const useXhsMcp = getUseXhsMcp();
+  if (useXhsMcp) {
+    const st = state.xhsMcpStatus || (await refreshXhsMcpStatus());
+    if (st && !st.online) {
+      const go = confirm(
+        `小号 MCP 未连接（${st.mcpUrl}）。\n\n继续则只有 AI 分析，无小红书样本。\n\n建议：先启动 xiaohongshu-mcp，点「获取登录二维码」扫码后再调研。\n\n仍要继续吗？`
+      );
+      if (!go) return;
+    } else if (st && st.online && !st.loggedIn) {
+      const go = confirm(
+        `MCP 已启动但尚未登录。\n\n请先点「获取登录二维码」扫码，再点「刷新状态」确认已登录。\n\n仍继续则只有 AI 分析、无样本。\n\n仍要继续吗？`
+      );
+      if (!go) return;
+    }
+  }
+
   $("#btnResearch").disabled = true;
   showResearchLoading(
     useXhsMcp

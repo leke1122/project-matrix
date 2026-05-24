@@ -1,3 +1,5 @@
+import type { ProjectMeta, SellingPoint } from "./types.js";
+
 export interface PlatformKeyword {
   term: string;
   platform: "xiaohongshu" | "wechat" | "douyin";

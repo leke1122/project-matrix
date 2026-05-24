@@ -66,6 +66,14 @@
             <span>调研小号 · 仅搜样本（限频，完成后退出登录）</span>
           </label>
           <p id="xhsMcpHint" class="hint xhs-mcp-hint">未勾选：纯 AI 分析。勾选：小号 MCP 搜笔记，不发布</p>
+          <div id="xhsMcpLoginBox" class="xhs-mcp-login hidden">
+            <p id="xhsMcpLoginMsg" class="hint"></p>
+            <div class="xhs-mcp-actions">
+              <button type="button" id="btnXhsRefresh" class="btn ghost sm">刷新状态</button>
+              <button type="button" id="btnXhsQrcode" class="btn ghost sm">获取登录二维码</button>
+            </div>
+            <img id="xhsQrcodeImg" class="xhs-qrcode hidden" alt="小红书登录二维码" />
+          </div>
           <button type="button" id="btnResearch" class="btn primary research-btn">
             AI 爆款调研
           </button>

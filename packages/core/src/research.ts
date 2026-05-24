@@ -227,7 +227,7 @@ export async function runViralResearch(input: {
   const mcpUrl = resolveXhsResearchMcpUrl(input.config);
   const mcpOnline = useXhsMcp ? await probeXhsMcp(mcpUrl) : false;
   const mcpSkipMsg = !useXhsMcp
-    ? "本次未勾选 xiaohongshu-mcp，仅 AI 分析（无小红书样本）。"
+    ? `本次未勾选调研小号，仅 AI 分析（无小红书样本）。`
     : !mcpOnline
       ? `已勾选调研 MCP，但未连接（${mcpUrl}）。请先启动小号 MCP 并扫码。`
       : undefined;

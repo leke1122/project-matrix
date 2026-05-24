@@ -24,4 +24,9 @@ export * from "./llm-test.js";
 export * from "./research.js";
 export * from "./deep-scan.js";
 export * from "./keyword-strategy.js";
-export { probeXhsMcp } from "./adapters/xhs-search.js";
+export {
+  probeXhsMcp,
+  getXhsMcpStatus,
+  fetchXhsLoginQrcode,
+} from "./adapters/xhs-search.js";
+export type { XhsMcpStatus } from "./adapters/xhs-search.js";
