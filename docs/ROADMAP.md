@@ -4,7 +4,7 @@
 
 - [x] 扫描 README/功能表 → 卖点列表
 - [x] 批量 campaign 队列（`.project-matrix/campaigns.json`）
-- [x] 小红书 + 公众号模板生成 + PREVIEW
+- [x] 小红书 + 公众号 + **头条**模板生成 + PREVIEW + `screenshots.md`
 - [x] MCP 工具（Cursor 调用）
 - [x] 半自动发布钩子（xiaohongshu-mcp / 微信草稿 API）
 - [x] Cursor Skill `project-matrix`
@@ -19,6 +19,10 @@
 - [x] AI API：项目关键词提取 + 小红书搜索（xiaohongshu-mcp）+ 爆款结构报告
 - [x] 产品思路文档 [PRODUCT-VISION.md](./PRODUCT-VISION.md)（统一调研→生成→主号手发）
 - [x] 小红书防风控：调研后不登出、不自动拉码、风控冷却提示
+- [x] 粘贴对标链接（小红书/公众号/头条）与 MCP 搜词合并分析
+- [x] 配图/截图指引（调研报告 + 活动 `screenshots.md`）
+- [x] 公众号 mp-data-console 本地库采样（REST · 与 MCP/粘贴链接合并）
+- [x] **阶段 A**：X + LinkedIn 英文草稿（`brandEn`、手动发布）见 [EN-PLATFORMS.md](./EN-PLATFORMS.md)
 - [ ] Playwright 截图任务：`matrix_capture_screenshots --url http://localhost:5173`
 - [ ] 控制台内上传配图、编辑 Markdown 后保存
 - [ ] 封面图 HTML→PNG（复用 xiaohongshu-mcp 思路）

@@ -8,7 +8,9 @@
   ],
   "scripts": {
     "build": "npm run build -w @project-matrix/core && npm run build -w @project-matrix/mcp-server && npm run build -w @project-matrix/cli && npm run build -w @project-matrix/dashboard",
-    "start:dashboard": "npm run build -w @project-matrix/dashboard && node packages/dashboard/dist/server.js",
+    "start": "npm run build -w @project-matrix/dashboard && node packages/dashboard/dist/server.js",
+    "start:dashboard": "npm run start",
+    "setup:wechat-console": "npm run build -w @project-matrix/dashboard && node --input-type=module -e \"import('./packages/dashboard/dist/mp-console-process.js').then(m=>{const r=m.runMpConsoleSetup(process.cwd());console.log(JSON.stringify(r,null,2));process.exit(r.ok?0:1)})\"",
     "dev": "npm run dev -w @project-matrix/dashboard",
     "dev:mcp": "npm run dev -w @project-matrix/mcp-server",
     "matrix": "node packages/cli/dist/index.js",

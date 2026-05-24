@@ -4,6 +4,8 @@ import type { MatrixConfig } from "./config.js";
 import {
   resolveXhsResearchMcpUrl,
   resolveResearchRuntimeOptions,
+  getMpDataConsoleResearchMode,
+  resolveMpDataConsoleApiUrl,
 } from "./config.js";
 import { resolveLlmConfig, chatJson } from "./llm.js";
 import { scanProject } from "./scan.js";
@@ -24,6 +26,15 @@ import {
   type ReplicationPlan,
   type ViralNoteInsight,
 } from "./viral-attribution.js";
+import { fetchManualResearchSamples } from "./adapters/manual-samples.js";
+import {
+  fetchMpDataResearchSamples,
+  probeMpDataConsole,
+} from "./adapters/mp-data-console.js";
+import {
+  buildScreenshotGuideTemplate,
+  type ScreenshotShot,
+} from "./screenshot-guide.js";
 
 import { deepScanProject } from "./deep-scan.js";
 import {
@@ -187,6 +198,18 @@ export interface ViralStructureReport {
   replicationPlan?: ReplicationPlan;
   /** redbook CLI 话题校验（与 MCP 搜词并行） */
   topicValidation?: RedbookTopicValidationResult;
+  /** 用户粘贴的对标链接 */
+  manualSampleUrls?: string[];
+  manualSampleCount?: number;
+  /** 样本来源摘要（MCP / 粘贴 / 无样本） */
+  sampleSourceSummary?: string;
+  /** mp-data-console 公众号库采样 */
+  mpDataConsoleRequested?: boolean;
+  mpDataConsoleEnabled?: boolean;
+  mpDataConsoleApiUrl?: string;
+  /** 配图/截图指引（Markdown） */
+  screenshotGuideMarkdown?: string;
+  screenshotShots?: ScreenshotShot[];
 }
 
 export async function runViralResearch(input: {
@@ -198,6 +221,10 @@ export async function runViralResearch(input: {
   useXhsMcp?: boolean;
   /** 快速模式：少搜词、跳过详情、合并 AI 轮次 */
   fastMode?: boolean;
+  /** 粘贴的小红书/公众号/头条链接，与 MCP 搜词样本合并分析 */
+  manualSampleUrls?: string[];
+  /** 为 true 时从 mp-data-console 本地库按关键词搜公众号对标文 */
+  useMpDataConsole?: boolean;
 }): Promise<{ reportPath: string; markdownPath: string; report: ViralStructureReport }> {
   const runtime = resolveResearchRuntimeOptions(
     input.config,
@@ -417,6 +444,82 @@ export async function runViralResearch(input: {
     }
   }
 
+  const manualUrls = (input.manualSampleUrls ?? [])
+    .map((u) => u.trim())
+    .filter(Boolean);
+
+  const mpMode = getMpDataConsoleResearchMode(input.config);
+  const useMpDataConsole =
+    input.useMpDataConsole !== false && mpMode.enabled;
+  const mpApiUrl = resolveMpDataConsoleApiUrl(input.config);
+  const mpOnline = useMpDataConsole ? await probeMpDataConsole(mpApiUrl) : false;
+
+  if (useMpDataConsole && mpOnline) {
+    const mpSearchTerms = keywordResult.expandedKeywords
+      .filter(
+        (k) =>
+          k.platform === "wechat" ||
+          k.category === "aiTraffic" ||
+          k.category === "painPoint" ||
+          k.category === "longTail"
+      )
+      .map((k) => k.term);
+    const fallbackTerms = keywordResult.keywords
+      .filter((k) => k.platform === "wechat" || k.platform === "xiaohongshu")
+      .map((k) => k.term);
+    const mergedTerms = [...new Set([...mpSearchTerms, ...fallbackTerms])];
+
+    const mpMaxKw = runtime.fastMode
+      ? Math.min(mpMode.maxKeywordsPerRun, 3)
+      : mpMode.maxKeywordsPerRun;
+
+    const mpResult = await fetchMpDataResearchSamples({
+      apiBaseUrl: mpApiUrl,
+      keywords: mergedTerms,
+      maxKeywords: mpMaxKw,
+      articlesPerKeyword: runtime.fastMode
+        ? Math.min(mpMode.maxArticlesPerKeyword, 3)
+        : mpMode.maxArticlesPerKeyword,
+      benchmarkMpNames: mpMode.benchmarkMpNames,
+    });
+    for (const s of mpResult.samples) {
+      if (s.notes.length > 0 || s.searchWarning) {
+        samples.push(s);
+      }
+    }
+  } else if (useMpDataConsole && !mpOnline) {
+    samples.push({
+      keyword: "公众号库",
+      notes: [],
+      searchWarning: `已勾选 mp-data-console，但未连接（${mpApiUrl}）。请先运行 mp-data-console 并抓取对标公众号正文。`,
+    });
+  }
+
+  if (manualUrls.length > 0) {
+    const manual = await fetchManualResearchSamples({
+      urls: manualUrls,
+      mcpUrl,
+      mcpOnline: useXhsMcp && mcpOnline,
+      mpDataApiUrl: mpOnline ? mpApiUrl : undefined,
+      mpDataOnline: mpOnline,
+    });
+    if (manual.notes.length > 0) {
+      samples.unshift({
+        keyword: "手动粘贴链接",
+        notes: manual.notes,
+        searchWarning: manual.warnings.length
+          ? manual.warnings.join("；")
+          : "来自用户粘贴的对标链接（小红书优先 MCP 详情，公众号/头条为页面抓取）",
+      });
+    } else if (manual.warnings.length) {
+      samples.unshift({
+        keyword: "手动粘贴链接",
+        notes: [],
+        searchWarning: manual.warnings.join("；"),
+      });
+    }
+  }
+
   if (useXhsMcp && mcpOnline && runtime.maxNoteDetailFetches > 0) {
     const maxEnrich = Math.min(runtime.maxNoteDetailFetches, 8);
     let done = 0;
@@ -522,6 +625,42 @@ export async function runViralResearch(input: {
     ].slice(0, 6);
   }
 
+  const totalSampleNotes = samples.reduce((n, s) => n + s.notes.length, 0);
+  const hasXhsSamples = samples.some(
+    (s) =>
+      s.notes.length > 0 &&
+      s.keyword !== "手动粘贴链接" &&
+      !s.keyword.startsWith("公众号库")
+  );
+  const hasWechatDbSamples = samples.some(
+    (s) => s.keyword.startsWith("公众号库") && s.notes.length > 0
+  );
+  const hasManualSamples = samples.some(
+    (s) => s.keyword === "手动粘贴链接" && s.notes.length > 0
+  );
+  const parts: string[] = [];
+  if (hasXhsSamples) parts.push("小红书 MCP");
+  if (hasWechatDbSamples) parts.push("mp-data-console 公众号库");
+  if (hasManualSamples) parts.push("粘贴链接");
+  let sampleSourceSummary: string;
+  if (totalSampleNotes === 0) {
+    sampleSourceSummary =
+      "无平台样本：playbook 与复刻方案为 AI 推断，非真实爆款拆解。请勾选 MCP / mp-data-console 或粘贴对标链接后重跑。";
+  } else {
+    sampleSourceSummary = `${parts.join(" + ") || "混合来源"}，共 ${totalSampleNotes} 条样本。`;
+  }
+
+  const primarySp = sellingPoints[0];
+  const screenshotGuide = primarySp
+    ? buildScreenshotGuideTemplate({
+        projectName: meta.name,
+        sellingPoint: primarySp,
+        brief,
+        screenshotUrls: input.config.assets?.screenshotUrls,
+        replicationPlan: attribution.replicationPlan,
+      })
+    : null;
+
   const report: ViralStructureReport = {
     generatedAt: new Date().toISOString(),
     projectRoot,
@@ -531,6 +670,9 @@ export async function runViralResearch(input: {
     mcpUrl: useXhsMcp ? mcpUrl : undefined,
     xhsMcpSessionEnd: sessionEnd,
     fastMode: runtime.fastMode,
+    mpDataConsoleRequested: useMpDataConsole,
+    mpDataConsoleEnabled: useMpDataConsole && mpOnline,
+    mpDataConsoleApiUrl: useMpDataConsole ? mpApiUrl : undefined,
     keywords: keywordResult.keywords,
     expandedKeywords: keywordResult.expandedKeywords,
     productUnderstanding: keywordResult.productUnderstanding,
@@ -540,6 +682,13 @@ export async function runViralResearch(input: {
     viralInsights: attribution.insights,
     replicationPlan: attribution.replicationPlan,
     topicValidation,
+    manualSampleUrls: manualUrls.length ? manualUrls : undefined,
+    manualSampleCount: hasManualSamples
+      ? samples.find((s) => s.keyword === "手动粘贴链接")?.notes.length ?? 0
+      : 0,
+    sampleSourceSummary,
+    screenshotGuideMarkdown: screenshotGuide?.markdown,
+    screenshotShots: screenshotGuide?.shots,
   };
 
   const dir = path.join(projectRoot, ".project-matrix", "research");
@@ -573,6 +722,17 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
     }`,
     r.xhsMcpSessionEnd
       ? `**会话结束**: ${r.xhsMcpSessionEnd.ok ? "已清除登录 cookies" : r.xhsMcpSessionEnd.message}`
+      : "",
+    r.sampleSourceSummary ? `**样本来源**: ${r.sampleSourceSummary}` : "",
+    r.mpDataConsoleRequested
+      ? `**mp-data-console**: ${
+          r.mpDataConsoleEnabled
+            ? `已连接（${r.mpDataConsoleApiUrl ?? ""}）· 本地公众号库`
+            : `已勾选但未连接（${r.mpDataConsoleApiUrl ?? "http://127.0.0.1:18011"}）`
+        }`
+      : "",
+    r.manualSampleUrls?.length
+      ? `**粘贴链接**: ${r.manualSampleUrls.length} 条`
       : "",
     ``,
   ];
@@ -708,6 +868,10 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
         ``
       );
     }
+  }
+
+  if (r.screenshotGuideMarkdown?.trim()) {
+    lines.push(r.screenshotGuideMarkdown.trim(), ``);
   }
 
   const rp = r.replicationPlan;

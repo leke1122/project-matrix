@@ -12,24 +12,31 @@
 | Cursor 集成 | MCP 工具 + `.cursor/skills/project-matrix` |
 | 半自动 | 生成 → `PREVIEW.md` → 你确认 → `publish --confirm` |
 
-## 本地控制台（可视化）
+## 本地控制台（可视化 · **融合栈**）
 
-在浏览器里扫描卖点、查看活动队列、预览草稿、确认发布：
+在浏览器里扫描卖点、管理公众号库、查看活动队列、预览草稿：
 
 ```powershell
 cd E:\自媒体创作\project-matrix
 npm install
-npm run dev
+npm run build
+npm run start
 ```
 
-打开 **http://localhost:3920**（端口可用环境变量 `MATRIX_UI_PORT` 修改）。
+打开 **http://localhost:3920**（端口可用 `MATRIX_UI_PORT` 修改）。
 
-| 界面区域 | 作用 |
-|----------|------|
-| 左侧 · 项目路径 | 点「选择文件夹」或从「最近项目」下拉选择，再点「扫描卖点」 |
-| 左侧 · 卖点列表 | 勾选后「批量规划」→ 每条卖点一个 campaign |
-| 左侧 · 活动队列 | 点击某条活动 |
-| 右侧 | 生成草稿、预览小红书/公众号、确认发布 |
+| 顶栏 | 作用 |
+|------|------|
+| **工作台** | 扫描、调研、规划、生成草稿 |
+| **公众号库** | 内嵌 mp-data-console：扫码、抓对标号、正文入库 |
+| **API 设置** | 大模型 Key |
+
+公众号库默认安装在 `vendor/mp-data-console`，随 Matrix 自动启动。详见 [UNIFIED-STACK.md](./docs/UNIFIED-STACK.md)。
+
+```powershell
+# 首次可选：命令行安装公众号库组件
+npm run setup:wechat-console
+```
 
 ## 快速开始
 

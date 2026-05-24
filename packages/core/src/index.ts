@@ -6,6 +6,10 @@ export {
   resolveXhsPublishMcpUrl,
   getXhsResearchMode,
   resolveResearchRuntimeOptions,
+  resolveMpDataConsoleApiUrl,
+  getMpDataConsoleResearchMode,
+  resolveMpDataConsoleInstallDir,
+  resolveMpDataConsoleUiUrl,
 } from "./config.js";
 export * from "./scan.js";
 export * from "./overview.js";
@@ -32,3 +36,9 @@ export {
   clearXhsMcpCookies,
 } from "./adapters/xhs-search.js";
 export type { XhsMcpStatus } from "./adapters/xhs-search.js";
+export {
+  probeMpDataConsole,
+  getMpDataConsoleStatus,
+  searchMpAccountsViaConsole,
+} from "./adapters/mp-data-console.js";
+export type { MpDataConsoleStatus } from "./adapters/mp-data-console.js";

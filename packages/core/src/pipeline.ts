@@ -19,6 +19,7 @@ export function createCampaignBrief(input: {
     sellingPoint: input.sellingPoint,
     platforms: input.platforms,
     brand: input.config.brand,
+    brandEn: input.config.brandEn,
     assetHints: {
       screenshotUrls: input.config.assets.screenshotUrls,
       screenshotPaths: input.config.assets.screenshotPaths,
@@ -60,7 +61,9 @@ export async function runGenerateForCampaign(input: {
     input.config.workflow.outputDir,
     input.campaignId
   );
-  const contents = await generateCampaignArtifacts(brief, outputDir);
+  const contents = await generateCampaignArtifacts(brief, outputDir, {
+    config: input.config,
+  });
 
   record.status = "awaiting_confirm";
   record.contents = contents;

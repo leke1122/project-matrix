@@ -8,4 +8,4 @@ dist/
 !.env.example
 credentials/
 screenshots/raw/
-.vendor/
+vendor/mp-data-console/

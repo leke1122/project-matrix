@@ -2,7 +2,9 @@ const $ = (sel) => document.querySelector(sel);
 
 const RECENT_KEY = "pm_recentProjects";
 const XHS_MCP_KEY = "pm_useXhsMcp";
+const MP_DATA_KEY = "pm_useMpDataConsole";
 const FAST_RESEARCH_KEY = "pm_fastResearch";
+const MANUAL_URLS_KEY = "pm_manualSampleUrls";
 const XHS_QRCODE_COOLDOWN_KEY = "pm_xhsQrcodeCooldownUntil";
 const XHS_QRCODE_COOLDOWN_MS = 30 * 60_000;
 const PREFLIGHT_CACHE_MS = 5 * 60_000;
@@ -19,18 +21,23 @@ const state = {
   llmUiInited: false,
   currentView: "workspace",
   xhsMcpStatus: null,
+  mpDataConsoleStatus: null,
   xhsResearchLimits: { maxSearchesPerRun: 3, delayBetweenSearchesMs: 12000 },
 };
 
 function switchView(view) {
   state.currentView = view;
   $("#viewWorkspace")?.classList.toggle("hidden", view !== "workspace");
+  $("#viewWechatConsole")?.classList.toggle("hidden", view !== "wechatConsole");
   $("#viewSettings")?.classList.toggle("hidden", view !== "settings");
   document.querySelectorAll(".nav-link").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === view);
   });
   if (view === "settings") {
     location.hash = "settings";
+  } else if (view === "wechatConsole") {
+    location.hash = "wechat-console";
+    refreshWechatConsoleView();
   } else {
     history.replaceState(null, "", location.pathname + location.search);
   }
@@ -127,6 +134,8 @@ function initAppNavigation() {
 
   if (location.hash === "#settings") {
     switchView("settings");
+  } else if (location.hash === "#wechat-console") {
+    switchView("wechatConsole");
   }
 }
 
@@ -384,11 +393,19 @@ async function selectCampaign(id) {
     $("#tabPreview").innerHTML = mdToHtml(data.preview);
     $("#tabXhs").innerHTML = mdToHtml(data.xhs);
     $("#tabWechat").innerHTML = mdToHtml(data.wechat);
+    $("#tabToutiao").innerHTML = mdToHtml(data.toutiao);
+    $("#tabX").innerHTML = mdToHtml(data.x);
+    $("#tabLinkedin").innerHTML = mdToHtml(data.linkedin);
+    $("#tabScreenshots").innerHTML = mdToHtml(data.screenshots);
   } catch {
     $("#tabPreview").innerHTML =
       "<p class='muted'>尚未生成草稿，点击「生成草稿」</p>";
     $("#tabXhs").innerHTML = "";
     $("#tabWechat").innerHTML = "";
+    $("#tabToutiao").innerHTML = "";
+    $("#tabX").innerHTML = "";
+    $("#tabLinkedin").innerHTML = "";
+    $("#tabScreenshots").innerHTML = "";
   }
   loadCampaignVideos();
   loadScreenArc();
@@ -439,6 +456,13 @@ function showResearchResult(data) {
   if (data.xhsMcpRequested && !data.xhsMcpEnabled && !data.fromCache) {
     banner += `<p class="report-cache-banner warn">已勾选调研小号，但 MCP 未连接或未登录，本次无小红书样本。请启动 MCP、扫码后重新调研。</p>`;
   }
+  if (data.mpDataConsoleRequested && !data.mpDataConsoleEnabled && !data.fromCache) {
+    banner += `<p class="report-cache-banner warn">已勾选 mp-data-console，但本地库未连接或为空。请先运行 mp-data-console 并抓取对标公众号。</p>`;
+  }
+  if (data.sampleSourceSummary && !data.fromCache) {
+    const warn = data.sampleSourceSummary.includes("无平台样本");
+    banner += `<p class="report-cache-banner${warn ? " warn" : ""}">${escapeHtml(data.sampleSourceSummary)}</p>`;
+  }
   $("#tabResearch").innerHTML =
     banner +
     (md
@@ -477,8 +501,125 @@ function hideResearchView() {
   }
 }
 
+function getUseMpDataConsole() {
+  return $("#useMpDataConsole")?.checked !== false;
+}
+
 function getUseXhsMcp() {
   return $("#useXhsMcp")?.checked === true;
+}
+
+function parseManualSampleUrls(text) {
+  return String(text || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((u) => /^https?:\/\//i.test(u));
+}
+
+function getManualSampleUrlsFromUi() {
+  const el = $("#manualSampleUrls");
+  const text = el?.value?.trim() || localStorage.getItem(MANUAL_URLS_KEY) || "";
+  return parseManualSampleUrls(text);
+}
+
+async function refreshWechatConsoleView() {
+  const statusEl = $("#wechatConsoleStatus");
+  const meta = $("#wechatConsoleMeta");
+  const frame = $("#mpConsoleFrame");
+  const ext = $("#btnMpOpenExternal");
+  try {
+    const data = await api("/api/mp-data-console/status");
+    state.mpDataConsoleStatus = data;
+    if (meta) {
+      meta.textContent = data.bundled
+        ? `融合模式 · 安装目录 ${data.installDir || ""}`
+        : data.installDir || "mp-data-console";
+    }
+    if (ext && data.uiBaseUrl) ext.href = data.uiBaseUrl;
+    if (statusEl) {
+      const parts = [data.message || ""];
+      if (!data.installed) parts.push("尚未安装，请点「一键安装」");
+      else if (!data.venvReady) parts.push("缺少 Python 虚拟环境，请点「一键安装」");
+      statusEl.textContent = parts.filter(Boolean).join(" · ");
+    }
+    if (frame && data.uiBaseUrl && data.online) {
+      if (frame.src === "about:blank" || !frame.src.includes("5173")) {
+        frame.src = data.uiBaseUrl;
+      }
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = e?.message || String(e);
+  }
+}
+
+async function setupMpDataConsole() {
+  if (
+    !confirm(
+      "将 clone mp-data-console 到 vendor/mp-data-console 并安装 Python/Node 依赖，可能需要 5～15 分钟。继续？"
+    )
+  ) {
+    return;
+  }
+  toast("正在安装公众号库组件…");
+  const data = await api("/api/mp-data-console/setup", { method: "POST" }, 900_000);
+  toast(data.message, !data.ok);
+  await refreshWechatConsoleView();
+}
+
+async function startMpDataConsole() {
+  toast("正在启动公众号库…");
+  const data = await api("/api/mp-data-console/start", { method: "POST" }, 120_000);
+  toast(data.backend?.message || data.message || "已请求启动", !data.ok);
+  setTimeout(() => refreshWechatConsoleView(), 3000);
+}
+
+function initWechatConsolePage() {
+  $("#btnMpSetup")?.addEventListener("click", () =>
+    setupMpDataConsole().catch((e) => toast(e.message, true))
+  );
+  $("#btnMpStart")?.addEventListener("click", () =>
+    startMpDataConsole().catch((e) => toast(e.message, true))
+  );
+  $("#btnMpRefresh")?.addEventListener("click", () =>
+    refreshWechatConsoleView().catch((e) => toast(e.message, true))
+  );
+}
+
+async function refreshMpDataConsoleHint() {
+  const hint = $("#mpDataConsoleHint");
+  if (!hint) return null;
+  if (!getUseMpDataConsole()) {
+    hint.textContent = "未勾选：跳过公众号本地库检索";
+    state.mpDataConsoleStatus = null;
+    return null;
+  }
+  hint.textContent = "正在检测 mp-data-console…";
+  try {
+    const data = await api("/api/mp-data-console/status");
+    state.mpDataConsoleStatus = data;
+    if (!data.online) {
+      hint.textContent = data.message || "mp-data-console 未连接";
+      return data;
+    }
+    hint.textContent = data.message + (data.hint ? ` · ${data.hint}` : "");
+    return data;
+  } catch (e) {
+    hint.textContent = `检测失败：${e?.message || e}`;
+    state.mpDataConsoleStatus = null;
+    return null;
+  }
+}
+
+function initMpDataConsoleOption() {
+  const el = $("#useMpDataConsole");
+  if (!el) return;
+  const saved = localStorage.getItem(MP_DATA_KEY);
+  el.checked = saved !== "0";
+  el.addEventListener("change", () => {
+    localStorage.setItem(MP_DATA_KEY, el.checked ? "1" : "0");
+    refreshMpDataConsoleHint();
+  });
+  refreshMpDataConsoleHint();
 }
 
 async function ensureXhsMcpChecked() {
@@ -920,6 +1061,14 @@ function initXhsMcpOption() {
   );
   updateXhsMcpHint();
   applyXhsLoginButtonState();
+  const manualEl = $("#manualSampleUrls");
+  if (manualEl) {
+    const saved = localStorage.getItem(MANUAL_URLS_KEY);
+    if (saved) manualEl.value = saved;
+    manualEl.addEventListener("change", () => {
+      localStorage.setItem(MANUAL_URLS_KEY, manualEl.value.trim());
+    });
+  }
 }
 
 async function preflightLlmBeforeResearch() {
@@ -1036,6 +1185,10 @@ async function runViralResearch() {
   );
 
   try {
+    const manualSampleUrls = getManualSampleUrlsFromUi();
+    if ($("#manualSampleUrls")?.value?.trim()) {
+      localStorage.setItem(MANUAL_URLS_KEY, $("#manualSampleUrls").value.trim());
+    }
     const data = await api(
       "/api/research/viral",
       {
@@ -1043,7 +1196,9 @@ async function runViralResearch() {
         body: JSON.stringify({
           projectRoot,
           useXhsMcp,
+          useMpDataConsole: getUseMpDataConsole(),
           fastMode: getFastResearch(),
+          manualSampleUrls,
         }),
       },
       timeoutMs
@@ -1384,11 +1539,13 @@ async function plan() {
 
   try {
     const ids = selectedSellingPointIds();
+    const includeEnglish = $("#chkIncludeEnglish")?.checked === true;
     const data = await api("/api/plan", {
       method: "POST",
       body: JSON.stringify({
         projectRoot,
         sellingPointIds: ids.length ? ids : undefined,
+        includeEnglish,
       }),
     });
     const n = data.count ?? 0;
@@ -1401,8 +1558,11 @@ async function plan() {
     if (first) {
       await selectCampaign(first);
     }
+    const platformHint = includeEnglish
+      ? "全功能概览 × 小红书+公众号+头条+X+LinkedIn"
+      : "全功能概览 × 小红书+公众号+头条";
     toast(
-      `批量规划完成：已创建 ${n} 条活动（全功能概览 × 小红书+公众号）。请在「活动队列」选择后点「生成草稿」`
+      `批量规划完成：已创建 ${n} 条活动（${platformHint}）。请在「活动队列」选择后点「生成草稿」`
     );
   } catch (e) {
     toast(e?.message || String(e), true);
@@ -1495,6 +1655,10 @@ const TAB_PANELS = {
   preview: "#tabPreview",
   xhs: "#tabXhs",
   wechat: "#tabWechat",
+  toutiao: "#tabToutiao",
+  x: "#tabX",
+  linkedin: "#tabLinkedin",
+  screenshots: "#tabScreenshots",
   log: "#tabLog",
   video: "#tabVideo",
 };
@@ -1514,6 +1678,8 @@ function setupTabs() {
 
 initAppNavigation();
 initXhsMcpOption();
+initMpDataConsoleOption();
+initWechatConsolePage();
 $("#projectRoot").value = state.projectRoot;
 renderRecentProjects();
 

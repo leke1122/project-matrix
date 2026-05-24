@@ -18,6 +18,7 @@
 
       <nav class="top-nav" aria-label="主导航">
         <button type="button" class="nav-link active" data-view="workspace">工作台</button>
+        <button type="button" class="nav-link" data-view="wechatConsole">公众号库</button>
         <button type="button" class="nav-link" data-view="settings">API 设置</button>
       </nav>
 
@@ -77,7 +78,23 @@
             <input type="checkbox" id="useXhsMcp" />
             <span>调研小号 · 仅搜样本（登录一次、勿反复扫码；主号请手动发）</span>
           </label>
+          <label class="research-option">
+            <input type="checkbox" id="useMpDataConsole" checked />
+            <span>公众号库 · mp-data-console 本地正文检索（需先抓取对标号）</span>
+          </label>
+          <p id="mpDataConsoleHint" class="hint xhs-mcp-hint">mp-data-console · 检测中…</p>
           <p id="xhsMcpHint" class="hint xhs-mcp-hint">未勾选：纯 AI。勾选：用小号 MCP 搜笔记，不代替主号发布</p>
+          <label for="manualSampleUrls" class="research-option block-label">
+            粘贴对标链接（可选 · 每行一条）
+          </label>
+          <textarea
+            id="manualSampleUrls"
+            class="manual-urls"
+            rows="3"
+            spellcheck="false"
+            placeholder="小红书 / 公众号 / 头条 / X (x.com) / LinkedIn&#10;可与上方 MCP 搜词同时使用"
+          ></textarea>
+          <p class="hint">小红书链接优先走 MCP 详情；公众号/头条/X/LinkedIn 为页面 og 摘要抓取</p>
           <div id="xhsMcpLoginBox" class="xhs-mcp-login hidden">
             <p id="xhsMcpLoginMsg" class="hint"></p>
             <div class="xhs-mcp-actions">
@@ -98,7 +115,13 @@
         <section>
           <div class="section-head">
             <h2>卖点列表</h2>
-            <button type="button" id="btnPlanAll" class="btn ghost sm">批量规划</button>
+            <div class="section-head-actions">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="chkIncludeEnglish" />
+                含英文平台 (X + LinkedIn)
+              </label>
+              <button type="button" id="btnPlanAll" class="btn ghost sm">批量规划</button>
+            </div>
           </div>
           <p class="hint sp-hint">扫描后仅保留一条「全功能概览」，适合一篇讲完整个项目</p>
           <ul id="sellingPoints" class="sp-list"></ul>
@@ -168,6 +191,10 @@
             <button type="button" class="tab active" data-tab="preview">总览</button>
             <button type="button" class="tab" data-tab="xhs">小红书</button>
             <button type="button" class="tab" data-tab="wechat">公众号</button>
+            <button type="button" class="tab" data-tab="toutiao">头条</button>
+            <button type="button" class="tab" data-tab="x">X</button>
+            <button type="button" class="tab" data-tab="linkedin">LinkedIn</button>
+            <button type="button" class="tab" data-tab="screenshots">截图指引</button>
             <button type="button" class="tab" data-tab="log">发布日志</button>
             <button type="button" class="tab" data-tab="video">视频</button>
           </div>
@@ -175,6 +202,10 @@
           <div id="tabPreview" class="tab-panel markdown-body"></div>
           <div id="tabXhs" class="tab-panel hidden markdown-body"></div>
           <div id="tabWechat" class="tab-panel hidden markdown-body"></div>
+          <div id="tabToutiao" class="tab-panel hidden markdown-body"></div>
+          <div id="tabX" class="tab-panel hidden markdown-body"></div>
+          <div id="tabLinkedin" class="tab-panel hidden markdown-body"></div>
+          <div id="tabScreenshots" class="tab-panel hidden markdown-body"></div>
           <div id="tabLog" class="tab-panel hidden">
             <pre id="publishLog" class="log"></pre>
           </div>
@@ -184,6 +215,31 @@
           </div>
         </div>
       </section>
+    </main>
+
+    <!-- 公众号库（内嵌 mp-data-console，与 Matrix 融合入口） -->
+    <main id="viewWechatConsole" class="view-page wechat-console-page hidden">
+      <div class="wechat-console-inner panel">
+        <header class="wechat-console-head">
+          <div>
+            <h2>公众号库 · mp-data-console</h2>
+            <p id="wechatConsoleMeta" class="hint">扫码登录、抓取对标号、正文入库；调研时自动读本地库</p>
+          </div>
+          <div class="wechat-console-actions">
+            <button type="button" id="btnMpSetup" class="btn ghost sm">一键安装</button>
+            <button type="button" id="btnMpStart" class="btn primary sm">启动服务</button>
+            <button type="button" id="btnMpRefresh" class="btn ghost sm">刷新</button>
+            <a id="btnMpOpenExternal" class="btn ghost sm" href="http://127.0.0.1:5173" target="_blank" rel="noopener">新窗口打开</a>
+          </div>
+        </header>
+        <p id="wechatConsoleStatus" class="hint"></p>
+        <iframe
+          id="mpConsoleFrame"
+          class="mp-console-frame"
+          title="mp-data-console"
+          src="about:blank"
+        ></iframe>
+      </div>
     </main>
 
     <!-- API 设置独立页 -->

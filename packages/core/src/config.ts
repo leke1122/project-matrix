@@ -7,6 +7,7 @@ import {
   detectLlmProviderId,
   getLlmProviderPreset,
 } from "./llm-providers.js";
+import type { PlatformId } from "./types.js";
 
 const ConfigSchema = z.object({
   brand: z.object({
@@ -15,6 +16,21 @@ const ConfigSchema = z.object({
     tone: z.string().default("专业、案例导向"),
     audience: z.string().default("中小企业数字化负责人"),
   }),
+  /** English brand voice for X / LinkedIn (Phase A — manual publish) */
+  brandEn: z
+    .object({
+      name: z.string().default("Digital Delivery Studio"),
+      author: z.string().default(""),
+      tone: z
+        .string()
+        .default("Professional, case-study driven, no hype"),
+      audience: z
+        .string()
+        .default(
+          "SMB ops leaders evaluating custom spreadsheet / lightweight delivery tools"
+        ),
+    })
+    .default({}),
   projectRoots: z.record(z.string()).default({}),
   platforms: z
     .object({
@@ -56,6 +72,23 @@ const ConfigSchema = z.object({
           appId: z.string().default(""),
           appSecret: z.string().default(""),
           author: z.string().default(""),
+          /** mp-data-console 本地公众号正文库（调研采样） */
+          mpDataConsole: z
+            .object({
+              enabled: z.boolean().default(true),
+              apiBaseUrl: z.string().default("http://127.0.0.1:18011"),
+              /** 空字符串 = 使用 {matrixRoot}/vendor/mp-data-console */
+              installDir: z.string().default(""),
+              uiBaseUrl: z.string().default("http://127.0.0.1:5173"),
+              /** Matrix 控制台启动时自动拉起公众号库服务 */
+              autoStart: z.boolean().default(true),
+              /** 单次调研最多用几个词搜本地库 */
+              maxKeywordsPerRun: z.number().default(4),
+              maxArticlesPerKeyword: z.number().default(5),
+              /** 非空时仅在已抓取的对标号内搜（nickname/alias 模糊匹配） */
+              benchmarkMpNames: z.array(z.string()).default([]),
+            })
+            .default({}),
         })
         .default({}),
     })
@@ -78,6 +111,14 @@ const ConfigSchema = z.object({
       mode: z.enum(["semi", "full", "gen_only"]).default("semi"),
       requireConfirmBeforePublish: z.boolean().default(true),
       outputDir: z.string().default(".project-matrix/output"),
+      /** 批量规划默认中文平台 */
+      defaultPlatforms: z
+        .array(z.enum(["xiaohongshu", "wechat", "toutiao", "douyin", "x", "linkedin"]))
+        .default(["xiaohongshu", "wechat", "toutiao"]),
+      /** 勾选「含英文平台」时追加 */
+      defaultPlatformsEn: z
+        .array(z.enum(["x", "linkedin"]))
+        .default(["x", "linkedin"]),
     })
     .default({}),
   screenarc: z
@@ -120,6 +161,17 @@ const ConfigSchema = z.object({
 });
 
 export type MatrixConfig = z.infer<typeof ConfigSchema>;
+
+/** 批量规划平台列表：中文默认 + 可选英文 */
+export function resolvePlanPlatforms(
+  config: MatrixConfig,
+  includeEnglish: boolean
+): PlatformId[] {
+  const cn = [...(config.workflow?.defaultPlatforms ?? ["xiaohongshu", "wechat", "toutiao"])];
+  if (!includeEnglish) return cn;
+  const en = config.workflow?.defaultPlatformsEn ?? ["x", "linkedin"];
+  return [...cn, ...en.filter((p) => !cn.includes(p))];
+}
 
 export async function loadConfig(cwd: string): Promise<MatrixConfig> {
   const candidates = [
@@ -214,6 +266,46 @@ export function resolveXhsPublishMcpUrl(config: MatrixConfig): string {
   const publish = config.platforms?.xiaohongshu?.publishMcpUrl?.trim();
   if (publish) return publish;
   return resolveXhsMcpUrl(config);
+}
+
+const DEFAULT_MP_DATA_API = "http://127.0.0.1:18011";
+
+export function resolveMpDataConsoleApiUrl(config: MatrixConfig): string {
+  const url = config.platforms?.wechat?.mpDataConsole?.apiBaseUrl?.trim();
+  return url || DEFAULT_MP_DATA_API;
+}
+
+export function resolveMpDataConsoleUiUrl(config: MatrixConfig): string {
+  const url = config.platforms?.wechat?.mpDataConsole?.uiBaseUrl?.trim();
+  return url || "http://127.0.0.1:5173";
+}
+
+/** 融合安装目录：默认 vendor/mp-data-console（与 Matrix 同仓） */
+export function resolveMpDataConsoleInstallDir(
+  matrixRoot: string,
+  config: MatrixConfig
+): string {
+  const raw = config.platforms?.wechat?.mpDataConsole?.installDir?.trim();
+  if (raw) return path.resolve(raw);
+  return path.join(path.resolve(matrixRoot), "vendor", "mp-data-console");
+}
+
+export function getMpDataConsoleResearchMode(
+  config: MatrixConfig,
+  matrixRoot?: string
+) {
+  const mp = config.platforms?.wechat?.mpDataConsole;
+  const root = matrixRoot ? path.resolve(matrixRoot) : process.cwd();
+  return {
+    enabled: mp?.enabled !== false && config.platforms?.wechat?.enabled !== false,
+    apiBaseUrl: resolveMpDataConsoleApiUrl(config),
+    uiBaseUrl: resolveMpDataConsoleUiUrl(config),
+    installDir: resolveMpDataConsoleInstallDir(root, config),
+    autoStart: mp?.autoStart !== false,
+    maxKeywordsPerRun: mp?.maxKeywordsPerRun ?? 4,
+    maxArticlesPerKeyword: mp?.maxArticlesPerKeyword ?? 5,
+    benchmarkMpNames: mp?.benchmarkMpNames ?? [],
+  };
 }
 
 export function getXhsResearchMode(config: MatrixConfig) {

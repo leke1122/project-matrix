@@ -1,4 +1,17 @@
-export type PlatformId = "xiaohongshu" | "wechat" | "douyin" | "x";
+export type PlatformId =
+  | "xiaohongshu"
+  | "wechat"
+  | "toutiao"
+  | "douyin"
+  | "x"
+  | "linkedin";
+
+export interface BrandProfile {
+  name: string;
+  author: string;
+  tone: string;
+  audience: string;
+}
 
 export type SellingPointKind = "feature" | "overview";
 
@@ -31,12 +44,9 @@ export interface CampaignBrief {
   projectName?: string;
   sellingPoint: SellingPoint;
   platforms: PlatformId[];
-  brand: {
-    name: string;
-    author: string;
-    tone: string;
-    audience: string;
-  };
+  brand: BrandProfile;
+  /** English brand voice for X / LinkedIn drafts */
+  brandEn?: BrandProfile;
   assetHints: {
     screenshotUrls: string[];
     screenshotPaths: string[];

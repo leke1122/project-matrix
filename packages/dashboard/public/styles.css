@@ -811,6 +811,63 @@ h2 {
   width: 100%;
 }
 
+textarea.manual-urls {
+  width: 100%;
+  margin: 0.35rem 0 0.5rem;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.8rem;
+  font-family: ui-monospace, Consolas, monospace;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+label.block-label {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.wechat-console-page {
+  padding: 1rem 1.25rem 1.5rem;
+  height: calc(100vh - 4.5rem);
+  box-sizing: border-box;
+}
+
+.wechat-console-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.wechat-console-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.wechat-console-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.mp-console-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 480px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
 @media (max-width: 900px) {
   .layout {
     grid-template-columns: 1fr;
@@ -820,4 +877,28 @@ h2 {
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
+}
+
+.section-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  text-transform: none;
+  letter-spacing: normal;
+  margin-bottom: 0;
+}
+
+.checkbox-inline input {
+  accent-color: var(--accent);
 }

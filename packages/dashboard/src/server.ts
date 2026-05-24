@@ -8,6 +8,7 @@ import {
   attachVideoToCampaign,
   loadConfig,
   saveLlmSettings,
+  resolvePlanPlatforms,
   resolveXhsResearchMcpUrl,
   resolveXhsPublishMcpUrl,
   getXhsResearchMode,
@@ -30,6 +31,9 @@ import {
   getXhsMcpStatus,
   fetchXhsLoginQrcode,
   clearXhsMcpCookies,
+  getMpDataConsoleStatus,
+  resolveMpDataConsoleApiUrl,
+  getMpDataConsoleResearchMode,
 } from "@project-matrix/core";
 import type { PlatformId } from "@project-matrix/core";
 import { pickWindowsFolder } from "./pick-folder.js";
@@ -39,6 +43,12 @@ import {
   resolveXhsMcpInstallPaths,
   startXhsMcpService,
 } from "./xhs-mcp-process.js";
+import {
+  getManagedMpConsolePids,
+  resolveMpConsolePaths,
+  runMpConsoleSetup,
+  startMpDataConsoleStack,
+} from "./mp-console-process.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MATRIX_ROOT = process.env.PROJECT_MATRIX_ROOT ?? path.resolve(__dirname, "..", "..", "..");
@@ -314,6 +324,10 @@ app.post("/api/research/viral", async (req, res) => {
     }
     const config = await loadConfig(MATRIX_ROOT);
     const useXhsMcp = parseRequestBool(req.body?.useXhsMcp);
+    const useMpDataConsole =
+      req.body?.useMpDataConsole === undefined
+        ? getMpDataConsoleResearchMode(config).enabled
+        : parseRequestBool(req.body?.useMpDataConsole);
     const fastRaw = req.body?.fastMode;
     const fastMode =
       fastRaw === false || fastRaw === "false"
@@ -327,7 +341,11 @@ app.post("/api/research/viral", async (req, res) => {
       config,
       maxKeywords: Number(req.body?.maxKeywords) || config.research?.maxKeywords,
       useXhsMcp,
+      useMpDataConsole,
       fastMode,
+      manualSampleUrls: Array.isArray(req.body?.manualSampleUrls)
+        ? (req.body.manualSampleUrls as string[])
+        : undefined,
     });
     const markdown = await readFile(result.markdownPath, "utf-8");
     res.json({
@@ -340,8 +358,12 @@ app.post("/api/research/viral", async (req, res) => {
       playbook: result.report.playbook,
       xhsMcpRequested: result.report.xhsMcpRequested,
       xhsMcpEnabled: result.report.xhsMcpEnabled,
+      mpDataConsoleRequested: result.report.mpDataConsoleRequested,
+      mpDataConsoleEnabled: result.report.mpDataConsoleEnabled,
       generatedAt: result.report.generatedAt,
       topicValidation: result.report.topicValidation,
+      sampleSourceSummary: result.report.sampleSourceSummary,
+      manualSampleCount: result.report.manualSampleCount,
     });
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
@@ -396,6 +418,53 @@ app.get("/api/project-presets", async (_req, res) => {
   res.json({ presets });
 });
 
+app.get("/api/mp-data-console/status", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const apiUrl = resolveMpDataConsoleApiUrl(config);
+    const mode = getMpDataConsoleResearchMode(config, MATRIX_ROOT);
+    const paths = resolveMpConsolePaths(config, MATRIX_ROOT);
+    const status = await getMpDataConsoleStatus(apiUrl);
+    res.json({
+      ...status,
+      enabled: mode.enabled,
+      installDir: mode.installDir,
+      uiBaseUrl: mode.uiBaseUrl,
+      bundled: paths.installDir.includes(`${path.sep}vendor${path.sep}mp-data-console`),
+      installed: paths.hasRequirements,
+      venvReady: paths.hasVenv,
+      managedPids: getManagedMpConsolePids(),
+      benchmarkMpNames: mode.benchmarkMpNames,
+      limits: {
+        maxKeywordsPerRun: mode.maxKeywordsPerRun,
+        maxArticlesPerKeyword: mode.maxArticlesPerKeyword,
+      },
+    });
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.post("/api/mp-data-console/setup", async (_req, res) => {
+  try {
+    const result = runMpConsoleSetup(MATRIX_ROOT);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.post("/api/mp-data-console/start", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const result = await startMpDataConsoleStack(config, MATRIX_ROOT);
+    const status = await getMpDataConsoleStatus(resolveMpDataConsoleApiUrl(config));
+    res.json({ ...result, status, managedPids: getManagedMpConsolePids() });
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
 app.post("/api/scan", async (req, res) => {
   try {
     const projectRoot = String(req.body?.projectRoot ?? "");
@@ -413,7 +482,10 @@ app.post("/api/scan", async (req, res) => {
 app.post("/api/plan", async (req, res) => {
   try {
     const projectRoot = String(req.body?.projectRoot ?? "");
-    const platforms = (req.body?.platforms ?? ["xiaohongshu", "wechat"]) as PlatformId[];
+    const config = await loadConfig(MATRIX_ROOT);
+    const includeEnglish = req.body?.includeEnglish === true;
+    const platforms = (req.body?.platforms ??
+      resolvePlanPlatforms(config, includeEnglish)) as PlatformId[];
     const onlyIds = req.body?.sellingPointIds as string[] | undefined;
 
     const { sellingPoints } = await scanProject(projectRoot);
@@ -508,8 +580,20 @@ app.get("/api/preview", async (req, res) => {
     const wechat = existsSync(path.join(outputDir, "wechat.md"))
       ? await readFile(path.join(outputDir, "wechat.md"), "utf-8")
       : null;
+    const toutiao = existsSync(path.join(outputDir, "toutiao.md"))
+      ? await readFile(path.join(outputDir, "toutiao.md"), "utf-8")
+      : null;
+    const xPost = existsSync(path.join(outputDir, "x.md"))
+      ? await readFile(path.join(outputDir, "x.md"), "utf-8")
+      : null;
+    const linkedin = existsSync(path.join(outputDir, "linkedin.md"))
+      ? await readFile(path.join(outputDir, "linkedin.md"), "utf-8")
+      : null;
+    const screenshots = existsSync(path.join(outputDir, "screenshots.md"))
+      ? await readFile(path.join(outputDir, "screenshots.md"), "utf-8")
+      : null;
     const files = await listOutputFiles(outputDir);
-    res.json({ preview, xhs, wechat, files, outputDir });
+    res.json({ preview, xhs, wechat, toutiao, x: xPost, linkedin, screenshots, files, outputDir });
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
   }
@@ -699,6 +783,24 @@ const server = app.listen(PORT, () => {
   if (process.platform === "win32" && process.env.MATRIX_OPEN_BROWSER !== "0") {
     exec(`cmd /c start "" "${url}"`);
   }
+  void (async () => {
+    try {
+      const config = await loadConfig(MATRIX_ROOT);
+      const mode = getMpDataConsoleResearchMode(config, MATRIX_ROOT);
+      if (mode.enabled && mode.autoStart) {
+        const r = await startMpDataConsoleStack(config, MATRIX_ROOT);
+        if (r.ok) {
+          console.log("  公众号库（mp-data-console）已随 Matrix 启动");
+        } else if (!r.backend.alreadyRunning) {
+          console.log(
+            `  公众号库未就绪：${r.backend.message}（可在控制台「公众号库」页安装/启动）`
+          );
+        }
+      }
+    } catch (e) {
+      console.log("  公众号库自动启动跳过:", messageOf(e));
+    }
+  })();
 });
 
 server.on("error", (err: NodeJS.ErrnoException) => {

@@ -5,6 +5,12 @@
     "tone": "专业、案例导向、少黑话",
     "audience": "装修/工程类企业、用 WPS 多维表做报价与订单管理的团队"
   },
+  "brandEn": {
+    "name": "Digital Delivery Notes",
+    "author": "WPS Quotation System",
+    "tone": "Professional, case-study driven, no hype",
+    "audience": "SMB ops leaders in construction / engineering evaluating spreadsheet-based quotation workflows"
+  },
   "projectRoots": {
     "wps-quotation": "E:\\WPS"
   },
@@ -35,7 +41,17 @@
       "enabled": true,
       "appId": "",
       "appSecret": "",
-      "author": "数字化交付笔记"
+      "author": "数字化交付笔记",
+      "mpDataConsole": {
+        "enabled": true,
+        "apiBaseUrl": "http://127.0.0.1:18011",
+        "installDir": "",
+        "uiBaseUrl": "http://127.0.0.1:5173",
+        "autoStart": true,
+        "maxKeywordsPerRun": 4,
+        "maxArticlesPerKeyword": 5,
+        "benchmarkMpNames": []
+      }
     }
   },
   "assets": {
@@ -52,7 +68,9 @@
   "workflow": {
     "mode": "semi",
     "requireConfirmBeforePublish": true,
-    "outputDir": ".project-matrix/output"
+    "outputDir": ".project-matrix/output",
+    "defaultPlatforms": ["xiaohongshu", "wechat", "toutiao"],
+    "defaultPlatformsEn": ["x", "linkedin"]
   },
   "screenarc": {
     "enabled": true,

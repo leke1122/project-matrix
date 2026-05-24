@@ -4,8 +4,18 @@ import {
   type XhsSearchNote,
 } from "./xhs-search.js";
 import { buildXhsNoteUrl, parseXhsNoteType } from "./xhs-note-meta.js";
+import {
+  getMpArticleByUrl,
+  mpArticleToResearchNote,
+} from "./mp-data-console.js";
 
-export type ManualSamplePlatform = "xiaohongshu" | "wechat" | "toutiao" | "unknown";
+export type ManualSamplePlatform =
+  | "xiaohongshu"
+  | "wechat"
+  | "toutiao"
+  | "x"
+  | "linkedin"
+  | "unknown";
 
 export function parseManualSampleUrl(raw: string): {
   platform: ManualSamplePlatform;
@@ -35,6 +45,14 @@ export function parseManualSampleUrl(raw: string): {
 
   if (/toutiao\.com|toutiaocdn\.com|snssdk\.com/i.test(url)) {
     return { platform: "toutiao", url };
+  }
+
+  if (/^(https?:\/\/)?(www\.)?(x\.com|twitter\.com)\//i.test(url)) {
+    return { platform: "x", url };
+  }
+
+  if (/linkedin\.com\/(posts|feed\/update|pulse|in\/[^/]+\/activity)/i.test(url)) {
+    return { platform: "linkedin", url };
   }
 
   return { platform: "unknown", url };
@@ -112,6 +130,36 @@ async function fetchWechatArticle(url: string): Promise<XhsSearchNote> {
   };
 }
 
+async function fetchOgSocialPost(
+  url: string,
+  authorLabel: string
+): Promise<XhsSearchNote> {
+  const html = await fetchHtml(url);
+  const title =
+    pickMeta(html, "og:title") ||
+    pickMeta(html, "twitter:title") ||
+    html.match(/<title>([^<]+)<\/title>/i)?.[1]?.trim() ||
+    `${authorLabel} post`;
+  const desc =
+    pickMeta(html, "og:description") ||
+    pickMeta(html, "twitter:description") ||
+    pickMeta(html, "description") ||
+    "";
+
+  return {
+    title: title.slice(0, 120),
+    desc:
+      desc.slice(0, 2000) ||
+      "（页面需登录或未返回摘要，请在浏览器打开链接后复制关键段落）",
+    likes: 0,
+    collects: 0,
+    comments: 0,
+    url,
+    noteType: "image",
+    author: authorLabel,
+  };
+}
+
 async function fetchToutiaoArticle(url: string): Promise<XhsSearchNote> {
   const html = await fetchHtml(url);
   const title =
@@ -186,6 +234,8 @@ export async function fetchManualResearchSamples(input: {
   urls: string[];
   mcpUrl?: string;
   mcpOnline?: boolean;
+  mpDataApiUrl?: string;
+  mpDataOnline?: boolean;
   maxUrls?: number;
 }): Promise<{ notes: XhsSearchNote[]; warnings: string[] }> {
   const max = Math.min(input.maxUrls ?? 8, 12);
@@ -213,9 +263,28 @@ export async function fetchManualResearchSamples(input: {
           }
         }
       } else if (parsed.platform === "wechat") {
-        notes.push(await fetchWechatArticle(parsed.url));
+        if (input.mpDataOnline && input.mpDataApiUrl) {
+          const fromDb = await getMpArticleByUrl(
+            input.mpDataApiUrl,
+            parsed.url
+          );
+          if (fromDb) {
+            notes.push(mpArticleToResearchNote(fromDb));
+          } else {
+            notes.push(await fetchWechatArticle(parsed.url));
+            warnings.push(
+              `公众号 ${parsed.url.slice(0, 40)}…：库内未命中，已改用页面抓取`
+            );
+          }
+        } else {
+          notes.push(await fetchWechatArticle(parsed.url));
+        }
       } else if (parsed.platform === "toutiao") {
         notes.push(await fetchToutiaoArticle(parsed.url));
+      } else if (parsed.platform === "x") {
+        notes.push(await fetchOgSocialPost(parsed.url, "X (Twitter)"));
+      } else if (parsed.platform === "linkedin") {
+        notes.push(await fetchOgSocialPost(parsed.url, "LinkedIn"));
       }
     } catch (e) {
       warnings.push(
