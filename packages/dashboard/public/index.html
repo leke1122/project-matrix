@@ -15,25 +15,61 @@
           <p class="subtitle">本地自媒体矩阵控制台 · 半自动发布</p>
         </div>
       </div>
+
+      <nav class="top-nav" aria-label="主导航">
+        <button type="button" class="nav-link active" data-view="workspace">工作台</button>
+        <button type="button" class="nav-link" data-view="settings">API 设置</button>
+      </nav>
+
       <div class="header-actions">
-        <span id="statusDot" class="status-dot" title="服务状态"></span>
+        <button
+          type="button"
+          id="llmStatusBadge"
+          class="llm-badge missing"
+          title="AI 接口状态"
+        >
+          API 检测中…
+        </button>
+        <span class="header-divider" aria-hidden="true"></span>
+        <span id="statusDot" class="status-dot" title="本地服务状态"></span>
         <span id="statusText" class="status-text">连接中…</span>
       </div>
     </header>
 
-    <main class="layout">
+    <!-- 工作台：左侧项目管理，右侧内容预览 -->
+    <main id="viewWorkspace" class="layout view-page">
       <aside class="panel sidebar">
         <section>
           <label for="projectRoot">项目路径</label>
-          <div class="row">
+          <div class="row path-row">
             <input
               id="projectRoot"
               type="text"
-              placeholder="E:\WPS"
+              placeholder="点击「选择文件夹」"
               spellcheck="false"
+              title="可浏览选择，也可直接粘贴路径"
             />
+            <button type="button" id="btnPickFolder" class="btn ghost" title="会弹出 Windows 文件夹窗口">
+              选择文件夹
+            </button>
+          </div>
+          <p class="workflow-step">步骤 1 · 扫描卖点（结果在下方列表）</p>
+          <div class="row recent-row">
+            <select id="recentProjects" class="recent-select" title="最近使用过的项目">
+              <option value="">最近项目…</option>
+            </select>
             <button type="button" id="btnScan" class="btn primary">扫描卖点</button>
           </div>
+          <p class="workflow-step">步骤 2 · 生成调研报告（显示在右侧）</p>
+          <label class="research-option">
+            <input type="checkbox" id="useXhsMcp" />
+            <span>调研小号 · 仅搜样本（限频，完成后退出登录）</span>
+          </label>
+          <p id="xhsMcpHint" class="hint xhs-mcp-hint">未勾选：纯 AI 分析。勾选：小号 MCP 搜笔记，不发布</p>
+          <button type="button" id="btnResearch" class="btn primary research-btn">
+            AI 爆款调研
+          </button>
+          <p class="hint">「扫描卖点」≠ 调研报告；要点上方蓝色「AI 爆款调研」</p>
         </section>
 
         <section>
@@ -41,7 +77,7 @@
             <h2>卖点列表</h2>
             <button type="button" id="btnPlanAll" class="btn ghost sm">批量规划</button>
           </div>
-          <p class="hint">从 README 功能表提取；勾选后只规划选中项</p>
+          <p class="hint sp-hint">置顶「全功能概览」适合一篇讲完</p>
           <ul id="sellingPoints" class="sp-list"></ul>
         </section>
 
@@ -66,8 +102,24 @@
 
       <section class="panel main">
         <div id="emptyState" class="empty">
-          <p>← 扫描项目并选择一条活动</p>
-          <p class="muted">或点击「生成草稿」查看小红书 / 公众号预览</p>
+          <p id="emptyStateTitle">← 步骤 1：扫描卖点 · 步骤 2：点「AI 爆款调研」</p>
+          <p id="emptyStateHint" class="muted">调研报告会显示在本区域（不是扫描完成 toast）</p>
+        </div>
+
+        <div id="researchView" class="research-view hidden">
+          <div class="detail-head">
+            <div>
+              <h2>爆款调研报告</h2>
+              <p id="researchMeta" class="muted">关键词 · 样本笔记 · 标题/结构 playbook</p>
+            </div>
+            <button type="button" id="btnCloseResearch" class="btn ghost sm">关闭</button>
+          </div>
+          <p id="researchFileHint" class="hint"></p>
+          <div id="researchLoading" class="research-loading">
+            <div class="research-spinner" aria-hidden="true"></div>
+            <p id="researchLoadingText">正在调研，请稍候…</p>
+          </div>
+          <div id="tabResearch" class="tab-panel markdown-body research-body hidden"></div>
         </div>
 
         <div id="detail" class="detail hidden">
@@ -98,11 +150,61 @@
             <pre id="publishLog" class="log"></pre>
           </div>
           <div id="tabVideo" class="tab-panel hidden">
-            <p class="hint">在 ScreenArc 中编辑并导出 MP4 后，从左侧列表「挂到本活动」，或挂你已导出的文件。</p>
+            <p class="hint">在 ScreenArc 中编辑并导出 MP4 后，从左侧列表「挂到本活动」。</p>
             <div id="campaignVideos" class="video-list"></div>
           </div>
         </div>
       </section>
+    </main>
+
+    <!-- API 设置独立页 -->
+    <main id="viewSettings" class="view-page settings-page hidden">
+      <div class="settings-page-inner panel">
+        <header class="settings-page-head">
+          <h2>AI 接口配置</h2>
+          <p class="hint">
+            用于爆款调研等 AI 功能。配置保存到
+            <code>project-matrix.config.json</code>
+          </p>
+        </header>
+
+        <label for="llmProvider">AI 服务商</label>
+        <select id="llmProvider" class="settings-select"></select>
+
+        <label for="llmBaseUrl">接口地址</label>
+        <input
+          id="llmBaseUrl"
+          type="text"
+          placeholder="选择服务商后自动填写"
+          spellcheck="false"
+        />
+
+        <label for="llmModel">模型</label>
+        <select id="llmModelSelect" class="settings-select"></select>
+        <input
+          id="llmModel"
+          type="text"
+          class="hidden"
+          placeholder="模型 ID"
+          spellcheck="false"
+        />
+
+        <label for="llmApiKey">API Key</label>
+        <input
+          id="llmApiKey"
+          type="password"
+          placeholder="sk-..."
+          autocomplete="off"
+        />
+
+        <div class="settings-actions">
+          <button type="button" id="btnTestLlm" class="btn ghost settings-half">API 自检</button>
+          <button type="button" id="btnSaveLlm" class="btn primary settings-half">保存配置</button>
+        </div>
+
+        <div id="llmTestResult" class="llm-test-result hidden" role="status"></div>
+        <p id="llmStatus" class="hint">加载配置中…</p>
+      </div>
     </main>
 
     <div id="toast" class="toast hidden"></div>

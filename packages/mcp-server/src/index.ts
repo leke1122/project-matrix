@@ -10,6 +10,7 @@ import {
   publishToWechatDraft,
   publishToXiaohongshu,
   runGenerateForCampaign,
+  runViralResearch,
   scanProject,
 } from "@project-matrix/core";
 
@@ -100,6 +101,41 @@ server.tool(
     const campaigns = await loadCampaigns(projectRoot);
     return {
       content: [{ type: "text", text: JSON.stringify(campaigns, null, 2) }],
+    };
+  }
+);
+
+server.tool(
+  "matrix_research_viral",
+  "AI: extract platform keywords from project, search XHS via xiaohongshu-mcp (if running), analyze viral note structure. Saves report under project/.project-matrix/research/",
+  {
+    projectRoot: z.string(),
+    maxKeywords: z.number().optional(),
+  },
+  async ({ projectRoot, maxKeywords }) => {
+    const config = await loadConfig(MATRIX_ROOT);
+    const result = await runViralResearch({
+      projectRoot,
+      matrixRoot: MATRIX_ROOT,
+      config,
+      maxKeywords,
+    });
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              markdownPath: result.markdownPath,
+              reportPath: result.reportPath,
+              keywords: result.report.keywords.map((k) => k.term),
+              playbook: result.report.playbook,
+            },
+            null,
+            2
+          ),
+        },
+      ],
     };
   }
 );

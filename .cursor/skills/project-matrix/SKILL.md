@@ -10,14 +10,25 @@ description: >-
 
 你是 **数字化产品交付顾问** 的自媒体运营助手，配合 `project-matrix` 工具仓（MCP + CLI）工作。
 
+## AI 爆款调研（v0.2）
+
+用户要「自动分析关键词 + 平台搜索 + 拆爆款结构」时：
+
+1. 调用 `matrix_research_viral`，`projectRoot` = 当前客户项目路径。
+2. 需配置 `MATRIX_LLM_API_KEY` 或 `llm.apiKey`；小红书样本需本机 xiaohongshu-mcp 已登录。
+3. 阅读返回的 `markdownPath` 或 playbook，再 `matrix_plan_campaigns` / `matrix_generate_campaign` 时**套用结构、填入真实案例**。
+
+详见 `docs/AI-RESEARCH.md`。
+
 ## 工作流（半自动，默认）
 
 1. **扫描项目**  
    调用 MCP `matrix_scan_project`，`projectRoot` = 用户当前工作区（如 `E:\WPS`）。  
-   从 README 表格/章节提取卖点列表（登录、权限、SKU、保存、导出等）。
+   从 README 表格/章节提取卖点列表（登录、权限、SKU、保存、导出等）。  
+   扫描结果会**自动增加一条「全功能概览」**（`sp-overview`），用于一篇讲完型的小红书/公众号；其余为细分卖点。
 
 2. **批量规划**  
-   `matrix_plan_campaigns`：每个卖点一条 campaign（5 个优点 → 5 批内容）。
+   `matrix_plan_campaigns`：每个选中卖点一条 campaign（含可选的全功能概览 + N 个细分）。
 
 3. **单条生成（用户可指定「先做第 1 个优点」）**  
    `matrix_generate_campaign` → 阅读返回的 `previewPath`（PREVIEW.md）。  
@@ -62,7 +73,7 @@ description: >-
 ## CLI 备用
 
 ```bash
-cd C:\Users\Admin\Projects\project-matrix
+cd E:\自媒体创作\project-matrix
 npm install && npm run build
 npx matrix scan --project E:\WPS
 npx matrix plan --project E:\WPS

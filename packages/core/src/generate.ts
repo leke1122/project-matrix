@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CampaignBrief, GeneratedContent, PlatformId } from "./types.js";
+import { isOverviewSellingPoint } from "./overview.js";
 
 function xhsTemplate(brief: CampaignBrief): GeneratedContent {
   const { sellingPoint, brand } = brief;
@@ -29,6 +30,86 @@ ${brand.audience}
     title: title.slice(0, 20),
     body: body.slice(0, 980),
     tags: ["WPS多维表", "数字化定制", sellingPoint.title.slice(0, 10)],
+    imagePaths: [],
+    status: "draft",
+  };
+}
+
+function xhsOverviewTemplate(brief: CampaignBrief): GeneratedContent {
+  const { sellingPoint, brand } = brief;
+  const projectName = brief.projectName ?? path.basename(brief.projectRoot);
+  const modules = sellingPoint.evidence.slice(0, 10);
+
+  const title = `一篇讲完｜${projectName} 全功能`;
+  const body = `【适合谁】${brand.audience}
+
+【系统定位】
+${sellingPoint.summary}
+
+【功能地图】
+${modules.map((m) => `✅ ${m}`).join("\n")}
+
+【为什么值得单独写一篇总览】
+- 客户沟通时先讲全貌，再拆模块演示，成交更快
+- 一条内容覆盖完整能力，适合收藏转发给决策人
+
+【交付亮点】
+${brand.tone} · 真实项目 ${projectName} 落地经验
+
+【互动】
+评论「全功能」领取模块清单 / 演示说明。
+
+#数字化 #系统交付 #${projectName.slice(0, 8)}`;
+
+  return {
+    platform: "xiaohongshu",
+    title: title.slice(0, 20),
+    body: body.slice(0, 980),
+    tags: ["全功能概览", "数字化交付", projectName.slice(0, 10)],
+    imagePaths: [],
+    status: "draft",
+  };
+}
+
+function wechatOverviewTemplate(brief: CampaignBrief): GeneratedContent {
+  const { sellingPoint, brand } = brief;
+  const projectName = brief.projectName ?? path.basename(brief.projectRoot);
+  const title = `《${projectName} 全功能拆解》：给决策人的一篇总览`;
+
+  const sections = sellingPoint.evidence
+    .map((line, i) => {
+      const [head, ...rest] = line.split(" — ");
+      const detail = rest.join(" — ") || "详见项目 README 与演示环境。";
+      return `### ${i + 1}. ${head}\n${detail}`;
+    })
+    .join("\n\n");
+
+  const body = `> _${brand.tone}_
+
+## 为什么要写「全功能概览」
+很多团队在选型阶段需要的不是某一个按钮，而是**整套能力是否覆盖业务闭环**。这篇把 ${projectName} 的能力一次讲清，方便你内部分享或发给客户。
+
+## 系统一句话
+${sellingPoint.summary}
+
+## 能力模块总览
+${sections}
+
+## 实施与验收建议
+1. 按岗位拆权限，避免「人人能改表」
+2. 用 Mock/演示数据先对齐流程，再导真实数据
+3. 移动端 + 导出纳入验收，避免上线后返工
+
+## 下一步
+如需按行业裁剪模块优先级，留言 **行业 + 人数规模**，我可帮你排一版演示顺序。
+
+---
+_${brand.name} · 项目交付笔记_`;
+
+  return {
+    platform: "wechat",
+    title,
+    body,
     imagePaths: [],
     status: "draft",
   };
@@ -75,13 +156,27 @@ const generators: Record<
   x: undefined,
 };
 
+function resolveGenerator(
+  platform: PlatformId,
+  brief: CampaignBrief
+): ((b: CampaignBrief) => GeneratedContent) | undefined {
+  const overview = isOverviewSellingPoint(brief.sellingPoint);
+  if (platform === "xiaohongshu") {
+    return overview ? xhsOverviewTemplate : xhsTemplate;
+  }
+  if (platform === "wechat") {
+    return overview ? wechatOverviewTemplate : wechatTemplate;
+  }
+  return generators[platform];
+}
+
 export async function generateCampaignArtifacts(
   brief: CampaignBrief,
   outputDir: string
 ): Promise<GeneratedContent[]> {
   const contents: GeneratedContent[] = [];
   for (const platform of brief.platforms) {
-    const gen = generators[platform];
+    const gen = resolveGenerator(platform, brief);
     if (!gen) continue;
     contents.push(gen(brief));
   }
@@ -105,7 +200,7 @@ export async function generateCampaignArtifacts(
     [
       `# Campaign ${brief.campaignId}`,
       ``,
-      `**卖点**: ${brief.sellingPoint.title}`,
+      `**卖点**: ${brief.sellingPoint.title}${brief.sellingPoint.kind === "overview" ? "（全功能概览）" : ""}`,
       ``,
       ...contents.map(
         (c) =>

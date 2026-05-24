@@ -13,7 +13,15 @@
     "xiaohongshu": {
       "enabled": true,
       "mcpUrl": "http://127.0.0.1:18060",
-      "defaultTags": ["WPS多维表", "数字化", "进销存", "自由职业"]
+      "researchMcpUrl": "http://127.0.0.1:18060",
+      "publishMcpUrl": "",
+      "defaultTags": ["WPS多维表", "数字化", "进销存", "自由职业"],
+      "researchMode": {
+        "searchOnly": true,
+        "delayBetweenSearchesMs": 8000,
+        "maxSearchesPerRun": 4,
+        "logoutAfterResearch": true
+      }
     },
     "wechat": {
       "enabled": true,
@@ -40,5 +48,16 @@
     "enabled": true,
     "appPath": "C:\\Program Files\\ScreenArc\\ScreenArc.exe",
     "recordingsDir": ""
+  },
+  "llm": {
+    "enabled": true,
+    "provider": "deepseek",
+    "baseUrl": "https://api.deepseek.com/v1",
+    "apiKey": "",
+    "model": "deepseek-chat"
+  },
+  "research": {
+    "maxKeywords": 5,
+    "maxNotesPerKeyword": 12
   }
 }

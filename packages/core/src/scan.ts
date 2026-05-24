@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { ProjectMeta, SellingPoint } from "./types.js";
+import { buildOverviewSellingPoint } from "./overview.js";
 
 function parseReadmeTable(readme: string): SellingPoint[] {
   const points: SellingPoint[] = [];
@@ -26,6 +27,7 @@ function parseReadmeTable(readme: string): SellingPoint[] {
       if (cells.length >= 2 && !/模块|功能/.test(cells[0])) {
         points.push({
           id: `sp-${points.length + 1}`,
+          kind: "feature",
           title: cells[0],
           summary: cells.slice(1).join(" — "),
           evidence: [line.trim()],
@@ -63,6 +65,7 @@ function parseReadmeHeadings(readme: string): SellingPoint[] {
     if (summary.length > 10) {
       points.push({
         id: `sp-h-${points.length + 1}`,
+        kind: "feature",
         title,
         summary: summary.slice(0, 200),
         evidence: [title],
@@ -121,6 +124,7 @@ export async function scanProject(rootPath: string): Promise<{
   if (merged.size === 0 && firstParagraph) {
     merged.set("核心价值", {
       id: "sp-1",
+      kind: "feature",
       title: "核心价值",
       summary: firstParagraph.slice(0, 300),
       evidence: [firstParagraph.slice(0, 120)],
@@ -128,14 +132,19 @@ export async function scanProject(rootPath: string): Promise<{
     });
   }
 
-  return {
-    meta: {
-      rootPath: resolved,
-      name,
-      description: description || firstParagraph.slice(0, 200),
-      techStack: techStack.slice(0, 20),
-      readmeExcerpt: readme.slice(0, 1500),
-    },
-    sellingPoints: [...merged.values()],
+  const features = [...merged.values()];
+  const meta: ProjectMeta = {
+    rootPath: resolved,
+    name,
+    description: description || firstParagraph.slice(0, 200),
+    techStack: techStack.slice(0, 20),
+    readmeExcerpt: readme.slice(0, 1500),
   };
+
+  const sellingPoints =
+    features.length > 0
+      ? [buildOverviewSellingPoint(meta, features), ...features]
+      : features;
+
+  return { meta, sellingPoints };
 }

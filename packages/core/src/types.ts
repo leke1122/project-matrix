@@ -1,11 +1,20 @@
 export type PlatformId = "xiaohongshu" | "wechat" | "douyin" | "x";
 
+export type SellingPointKind = "feature" | "overview";
+
 export interface SellingPoint {
   id: string;
   title: string;
   summary: string;
   evidence: string[];
-  source: "readme-table" | "readme-heading" | "package-json" | "inferred";
+  source:
+    | "readme-table"
+    | "readme-heading"
+    | "package-json"
+    | "inferred"
+    | "overview-synthetic";
+  /** feature=细分卖点；overview=全功能概览（适合一篇讲完型内容） */
+  kind?: SellingPointKind;
 }
 
 export interface ProjectMeta {
@@ -48,6 +57,8 @@ export interface CampaignRecord {
   campaignId: string;
   projectRoot: string;
   sellingPointId: string;
+  /** 规划时写入，便于列表展示（尤其全功能概览） */
+  sellingPointTitle?: string;
   createdAt: string;
   status: "planned" | "generated" | "awaiting_confirm" | "published" | "failed";
   platforms: PlatformId[];

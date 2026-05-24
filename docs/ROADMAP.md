@@ -16,6 +16,7 @@
 
 ## v0.2
 
+- [x] AI API：项目关键词提取 + 小红书搜索（xiaohongshu-mcp）+ 爆款结构报告
 - [ ] Playwright 截图任务：`matrix_capture_screenshots --url http://localhost:5173`
 - [ ] 控制台内上传配图、编辑 Markdown 后保存
 - [ ] 封面图 HTML→PNG（复用 xiaohongshu-mcp 思路）

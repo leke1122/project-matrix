@@ -1,12 +1,17 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { exec, spawn } from "node:child_process";
 import {
   attachVideoToCampaign,
   loadConfig,
+  saveLlmSettings,
+  resolveXhsMcpUrl,
+  resolveXhsResearchMcpUrl,
+  resolveXhsPublishMcpUrl,
+  getXhsResearchMode,
   loadCampaigns,
   listScreenArcRecordings,
   planBatchCampaigns,
@@ -14,9 +19,17 @@ import {
   publishToXiaohongshu,
   resolveScreenArcConfig,
   runGenerateForCampaign,
+  runViralResearch,
+  resolveLlmConfig,
   scanProject,
+  LLM_PROVIDER_PRESETS,
+  detectLlmProviderId,
+  runLlmSelfTest,
+  resolveSelfTestLlmInput,
+  probeXhsMcp,
 } from "@project-matrix/core";
 import type { PlatformId } from "@project-matrix/core";
+import { pickWindowsFolder } from "./pick-folder.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MATRIX_ROOT = process.env.PROJECT_MATRIX_ROOT ?? path.resolve(__dirname, "..", "..", "..");
@@ -34,7 +47,236 @@ app.get("/api/health", (_req, res) => {
 
 app.get("/api/config", async (_req, res) => {
   const config = await loadConfig(MATRIX_ROOT);
-  res.json(config);
+  const llm = resolveLlmConfig(config);
+  const provider =
+    config.llm.provider?.trim() ||
+    detectLlmProviderId(config.llm.baseUrl ?? "");
+  res.json({
+    ...config,
+    llm: {
+      ...config.llm,
+      apiKey: llm.apiKey ? "***" : "",
+      provider,
+    },
+    llmProviders: LLM_PROVIDER_PRESETS.map((p) => ({
+      id: p.id,
+      name: p.name,
+      baseUrl: p.baseUrl,
+      defaultModel: p.defaultModel,
+      models: p.models,
+      keyPlaceholder: p.keyPlaceholder,
+    })),
+    llmReady: llm.enabled,
+  });
+});
+
+app.post("/api/settings/llm", async (req, res) => {
+  try {
+    const apiKey = String(req.body?.apiKey ?? "");
+    const baseUrl = String(req.body?.baseUrl ?? "");
+    const model = String(req.body?.model ?? "");
+    const provider = String(req.body?.provider ?? "");
+    await saveLlmSettings(MATRIX_ROOT, { apiKey, baseUrl, model, provider });
+    const config = await loadConfig(MATRIX_ROOT);
+    const llm = resolveLlmConfig(config);
+    res.json({
+      ok: true,
+      llmReady: llm.enabled,
+      savedTo: path.join(MATRIX_ROOT, "project-matrix.config.json"),
+      llm: {
+        provider:
+          config.llm.provider?.trim() ||
+          detectLlmProviderId(config.llm.baseUrl ?? ""),
+        baseUrl: config.llm.baseUrl,
+        model: config.llm.model,
+        apiKey: llm.apiKey ? "***" : "",
+      },
+    });
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.post("/api/settings/llm/test", async (req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const saved = resolveLlmConfig(config);
+    let apiKey = String(req.body?.apiKey ?? "").trim();
+    if (!apiKey || apiKey === "***") {
+      apiKey = saved.apiKey;
+    }
+    if (!apiKey) {
+      res.status(400).json({
+        error: "请先填写 API Key，或先保存配置后再自检（可留空 Key 使用已保存的）",
+      });
+      return;
+    }
+
+    const provider = String(req.body?.provider ?? config.llm.provider ?? "");
+    const baseUrl = String(req.body?.baseUrl ?? "");
+    const model = String(req.body?.model ?? "");
+
+    const llmInput = resolveSelfTestLlmInput({
+      apiKey,
+      provider,
+      baseUrl,
+      model,
+      fallbackBaseUrl: saved.baseUrl,
+      fallbackModel: saved.model,
+    });
+
+    const result = await runLlmSelfTest(llmInput);
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+function parseRequestBool(v: unknown): boolean {
+  return v === true || v === "true" || v === 1 || v === "1";
+}
+
+app.get("/api/xhs-mcp/status", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const mcpUrl = resolveXhsMcpUrl(config);
+    const online = await probeXhsMcp(mcpUrl);
+    res.json({ online, mcpUrl });
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.get("/api/research/latest", async (req, res) => {
+  try {
+    const projectRoot = path.resolve(String(req.query.projectRoot ?? ""));
+    if (!projectRoot) {
+      res.status(400).json({ error: "projectRoot required" });
+      return;
+    }
+    const dir = path.join(projectRoot, ".project-matrix", "research");
+    if (!existsSync(dir)) {
+      res.json({ found: false });
+      return;
+    }
+    const files = (await readdir(dir)).filter((f) => /^viral-.*\.md$/i.test(f));
+    if (!files.length) {
+      res.json({ found: false });
+      return;
+    }
+    let latestFile = files[0];
+    let latestTime = 0;
+    for (const f of files) {
+      const st = await stat(path.join(dir, f));
+      const t = st.mtimeMs;
+      if (t > latestTime) {
+        latestTime = t;
+        latestFile = f;
+      }
+    }
+    const markdownPath = path.join(dir, latestFile);
+    const markdown = await readFile(markdownPath, "utf-8");
+    const jsonPath = markdownPath.replace(/\.md$/i, ".json");
+    let meta: Record<string, unknown> = {};
+    if (existsSync(jsonPath)) {
+      meta = JSON.parse(await readFile(jsonPath, "utf-8")) as Record<string, unknown>;
+    }
+    res.json({
+      found: true,
+      fromCache: true,
+      projectRoot,
+      projectName: meta.projectName,
+      generatedAt: meta.generatedAt,
+      xhsMcpRequested: meta.xhsMcpRequested,
+      xhsMcpEnabled: meta.xhsMcpEnabled,
+      markdownPath,
+      markdown,
+    });
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.post("/api/research/viral", async (req, res) => {
+  try {
+    const projectRoot = String(req.body?.projectRoot ?? "");
+    if (!projectRoot) {
+      res.status(400).json({ error: "projectRoot required" });
+      return;
+    }
+    const config = await loadConfig(MATRIX_ROOT);
+    const useXhsMcp = parseRequestBool(req.body?.useXhsMcp);
+    const result = await runViralResearch({
+      projectRoot,
+      matrixRoot: MATRIX_ROOT,
+      config,
+      maxKeywords: Number(req.body?.maxKeywords) || config.research?.maxKeywords,
+      useXhsMcp,
+    });
+    const markdown = await readFile(result.markdownPath, "utf-8");
+    res.json({
+      projectRoot: path.resolve(projectRoot),
+      projectName: result.report.projectName,
+      markdownPath: result.markdownPath,
+      reportPath: result.reportPath,
+      markdown,
+      keywords: result.report.keywords,
+      playbook: result.report.playbook,
+      xhsMcpRequested: result.report.xhsMcpRequested,
+      xhsMcpEnabled: result.report.xhsMcpEnabled,
+      generatedAt: result.report.generatedAt,
+    });
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+/** 本机弹出文件夹选择框（Windows） */
+app.post("/api/pick-folder", async (req, res) => {
+  try {
+    if (process.platform !== "win32") {
+      res.status(501).json({
+        error: "文件夹选择对话框目前仅支持 Windows。请手动输入路径。",
+      });
+      return;
+    }
+    const initialDir = String(req.body?.initialDir ?? "").trim();
+    const { path: picked, error: pickError } = await pickWindowsFolder(
+      initialDir && existsSync(initialDir) ? initialDir : undefined
+    );
+    if (pickError) {
+      res.status(500).json({
+        error: pickError,
+        hint: "也可直接在输入框粘贴路径，例如 E:\\WPS",
+      });
+      return;
+    }
+    if (!picked) {
+      res.json({
+        canceled: true,
+        path: null,
+        hint: "未选择文件夹。请查看是否弹出选择窗口（可能在任务栏），或手动输入路径。",
+      });
+      return;
+    }
+    if (!existsSync(picked)) {
+      res.status(400).json({ error: "所选路径不存在" });
+      return;
+    }
+    res.json({ canceled: false, path: picked });
+  } catch (e) {
+    res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+/** 配置中的常用项目路径 */
+app.get("/api/project-presets", async (_req, res) => {
+  const config = await loadConfig(MATRIX_ROOT);
+  const presets = Object.entries(config.projectRoots).map(([key, path]) => ({
+    key,
+    path,
+  }));
+  res.json({ presets });
 });
 
 app.post("/api/scan", async (req, res) => {
@@ -60,7 +302,7 @@ app.post("/api/plan", async (req, res) => {
     const { sellingPoints } = await scanProject(projectRoot);
     const filtered = onlyIds?.length
       ? sellingPoints.filter((p) => onlyIds.includes(p.id))
-      : sellingPoints.filter((p) => p.source === "readme-table");
+      : sellingPoints;
 
     const planned = await planBatchCampaigns({
       projectRoot,
@@ -150,13 +392,19 @@ app.post("/api/publish", async (req, res) => {
     const outputDir = path.join(MATRIX_ROOT, config.workflow.outputDir, campaignId);
     const logs: { platform: string; ok: boolean; message: string }[] = [];
 
+    const xhsMode = getXhsResearchMode(config);
+    const publishMcpUrl = resolveXhsPublishMcpUrl(config);
+    const blockMcpPublish =
+      xhsMode.searchOnly && !config.platforms?.xiaohongshu?.publishMcpUrl?.trim();
+
     for (const content of record.contents) {
       if (content.platform === "xiaohongshu") {
         const r = await publishToXiaohongshu({
-          mcpUrl: config.platforms.xiaohongshu.mcpUrl,
+          mcpUrl: publishMcpUrl,
           content,
           campaignOutputDir: outputDir,
           confirmed,
+          researchSearchOnly: blockMcpPublish,
         });
         logs.push({ platform: "xiaohongshu", ...r });
       }
@@ -307,5 +555,9 @@ function messageOf(e: unknown): string {
 }
 
 app.listen(PORT, () => {
-  console.log(`\n  Project Matrix 控制台\n  http://localhost:${PORT}\n  根目录: ${MATRIX_ROOT}\n`);
+  const url = `http://127.0.0.1:${PORT}`;
+  console.log(`\n  Project Matrix 控制台\n  ${url}\n  根目录: ${MATRIX_ROOT}\n`);
+  if (process.platform === "win32" && process.env.MATRIX_OPEN_BROWSER !== "0") {
+    exec(`cmd /c start "" "${url}"`);
+  }
 });

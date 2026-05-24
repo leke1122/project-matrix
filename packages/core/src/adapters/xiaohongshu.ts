@@ -11,7 +11,16 @@ export async function publishToXiaohongshu(input: {
   content: GeneratedContent;
   campaignOutputDir: string;
   confirmed: boolean;
+  /** 为 true 时拒绝 MCP 发布（调研小号仅搜索） */
+  researchSearchOnly?: boolean;
 }): Promise<{ ok: boolean; message: string }> {
+  if (input.researchSearchOnly) {
+    return {
+      ok: false,
+      message:
+        "当前配置为「调研 MCP 仅搜索」。请复制草稿到小红书 App 手动发布，或为发布单独配置 publishMcpUrl。",
+    };
+  }
   if (!input.confirmed) {
     return { ok: false, message: "Semi-auto mode: set confirmed=true after human review." };
   }

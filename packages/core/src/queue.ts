@@ -43,6 +43,7 @@ export async function planBatchCampaigns(input: {
       campaignId,
       projectRoot: input.projectRoot,
       sellingPointId: sp.id,
+      sellingPointTitle: sp.title,
       createdAt: new Date().toISOString(),
       status: "planned",
       platforms: input.platforms,
