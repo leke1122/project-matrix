@@ -1,0 +1,19 @@
+{
+  "name": "project-matrix",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cursor-integrated multi-platform content matrix: scan project → batch selling points → generate → semi-auto publish (XHS + WeChat phase 1)",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @project-matrix/core && npm run build -w @project-matrix/mcp-server && npm run build -w @project-matrix/cli && npm run build -w @project-matrix/dashboard",
+    "dev": "npm run dev -w @project-matrix/dashboard",
+    "dev:mcp": "npm run dev -w @project-matrix/mcp-server",
+    "matrix": "node packages/cli/dist/index.js",
+    "typecheck": "npm run build"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

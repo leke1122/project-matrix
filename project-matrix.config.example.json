@@ -1,0 +1,44 @@
+{
+  "$schema": "./schemas/project-matrix.config.schema.json",
+  "brand": {
+    "name": "你的品牌名",
+    "author": "作者署名",
+    "tone": "专业、接地气、案例导向",
+    "audience": "中小企业主、数字化负责人、自由职业客户"
+  },
+  "projectRoots": {
+    "wps-quotation": "E:\\WPS"
+  },
+  "platforms": {
+    "xiaohongshu": {
+      "enabled": true,
+      "mcpUrl": "http://127.0.0.1:18060",
+      "defaultTags": ["WPS多维表", "数字化", "进销存", "自由职业"]
+    },
+    "wechat": {
+      "enabled": true,
+      "appId": "",
+      "appSecret": "",
+      "author": "品牌名"
+    }
+  },
+  "assets": {
+    "screenshotUrls": ["http://localhost:5173"],
+    "screenshotPaths": [],
+    "video": {
+      "enabled": false,
+      "ttsProvider": "edge",
+      "voice": "zh-CN-XiaoxiaoNeural"
+    }
+  },
+  "workflow": {
+    "mode": "semi",
+    "requireConfirmBeforePublish": true,
+    "outputDir": ".project-matrix/output"
+  },
+  "screenarc": {
+    "enabled": true,
+    "appPath": "C:\\Program Files\\ScreenArc\\ScreenArc.exe",
+    "recordingsDir": ""
+  }
+}

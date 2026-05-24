@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.project-matrix/
+*.log
+.env
+.env.local
+credentials/
+screenshots/raw/
+.vendor/

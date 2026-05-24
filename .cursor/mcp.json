@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "project-matrix": {
+      "command": "node",
+      "args": ["packages/mcp-server/dist/index.js"],
+      "env": {
+        "PROJECT_MATRIX_ROOT": "E:\\自媒体创作\\project-matrix"
+      }
+    }
+  }
+}

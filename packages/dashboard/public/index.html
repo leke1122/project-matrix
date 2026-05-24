@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project Matrix 控制台</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="logo">◇</span>
+        <div>
+          <h1>Project Matrix</h1>
+          <p class="subtitle">本地自媒体矩阵控制台 · 半自动发布</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="statusDot" class="status-dot" title="服务状态"></span>
+        <span id="statusText" class="status-text">连接中…</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="panel sidebar">
+        <section>
+          <label for="projectRoot">项目路径</label>
+          <div class="row">
+            <input
+              id="projectRoot"
+              type="text"
+              placeholder="E:\WPS"
+              spellcheck="false"
+            />
+            <button type="button" id="btnScan" class="btn primary">扫描卖点</button>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <h2>卖点列表</h2>
+            <button type="button" id="btnPlanAll" class="btn ghost sm">批量规划</button>
+          </div>
+          <p class="hint">从 README 功能表提取；勾选后只规划选中项</p>
+          <ul id="sellingPoints" class="sp-list"></ul>
+        </section>
+
+        <section>
+          <h2>活动队列</h2>
+          <button type="button" id="btnRefreshCampaigns" class="btn ghost sm">刷新</button>
+          <ul id="campaignList" class="campaign-list"></ul>
+        </section>
+
+        <section class="screenarc-box">
+          <div class="section-head">
+            <h2>ScreenArc 录屏</h2>
+            <button type="button" id="btnLaunchScreenArc" class="btn ghost sm">打开应用</button>
+          </div>
+          <p class="hint" id="screenarcDir">录屏目录加载中…</p>
+          <button type="button" id="btnRecordingScript" class="btn ghost sm" disabled>
+            复制录制脚本
+          </button>
+          <ul id="screenarcList" class="campaign-list"></ul>
+        </section>
+      </aside>
+
+      <section class="panel main">
+        <div id="emptyState" class="empty">
+          <p>← 扫描项目并选择一条活动</p>
+          <p class="muted">或点击「生成草稿」查看小红书 / 公众号预览</p>
+        </div>
+
+        <div id="detail" class="detail hidden">
+          <div class="detail-head">
+            <div>
+              <h2 id="detailTitle">—</h2>
+              <p id="detailMeta" class="muted"></p>
+            </div>
+            <div class="detail-actions">
+              <span id="badgeStatus" class="badge">planned</span>
+              <button type="button" id="btnGenerate" class="btn primary">生成草稿</button>
+              <button type="button" id="btnPublish" class="btn warn">确认发布</button>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <button type="button" class="tab active" data-tab="preview">总览</button>
+            <button type="button" class="tab" data-tab="xhs">小红书</button>
+            <button type="button" class="tab" data-tab="wechat">公众号</button>
+            <button type="button" class="tab" data-tab="log">发布日志</button>
+            <button type="button" class="tab" data-tab="video">视频</button>
+          </div>
+
+          <div id="tabPreview" class="tab-panel markdown-body"></div>
+          <div id="tabXhs" class="tab-panel hidden markdown-body"></div>
+          <div id="tabWechat" class="tab-panel hidden markdown-body"></div>
+          <div id="tabLog" class="tab-panel hidden">
+            <pre id="publishLog" class="log"></pre>
+          </div>
+          <div id="tabVideo" class="tab-panel hidden">
+            <p class="hint">在 ScreenArc 中编辑并导出 MP4 后，从左侧列表「挂到本活动」，或挂你已导出的文件。</p>
+            <div id="campaignVideos" class="video-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

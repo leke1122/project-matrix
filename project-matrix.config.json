@@ -1,0 +1,43 @@
+{
+  "brand": {
+    "name": "数字化交付笔记",
+    "author": "专员报价系统作者",
+    "tone": "专业、案例导向、少黑话",
+    "audience": "装修/工程类企业、用 WPS 多维表做报价与订单管理的团队"
+  },
+  "projectRoots": {
+    "wps-quotation": "E:\\WPS"
+  },
+  "platforms": {
+    "xiaohongshu": {
+      "enabled": true,
+      "mcpUrl": "http://127.0.0.1:18060",
+      "defaultTags": ["WPS多维表", "报价系统", "PWA", "数字化"]
+    },
+    "wechat": {
+      "enabled": true,
+      "appId": "",
+      "appSecret": "",
+      "author": "数字化交付笔记"
+    }
+  },
+  "assets": {
+    "screenshotUrls": ["http://localhost:5173"],
+    "screenshotPaths": [],
+    "video": {
+      "enabled": false,
+      "ttsProvider": "edge",
+      "voice": "zh-CN-XiaoxiaoNeural"
+    }
+  },
+  "workflow": {
+    "mode": "semi",
+    "requireConfirmBeforePublish": true,
+    "outputDir": ".project-matrix/output"
+  },
+  "screenarc": {
+    "enabled": true,
+    "appPath": "",
+    "recordingsDir": ""
+  }
+}
