@@ -6,6 +6,12 @@
     "tone": "专业、接地气、案例导向",
     "audience": "中小企业主、数字化负责人、自由职业客户"
   },
+  "brandEn": {
+    "name": "Your Brand (EN)",
+    "author": "Author name",
+    "tone": "Professional, case-study driven, no hype",
+    "audience": "SMB ops leaders evaluating custom delivery tools"
+  },
   "projectRoots": {
     "wps-quotation": "E:\\WPS"
   },
@@ -46,7 +52,9 @@
   "workflow": {
     "mode": "semi",
     "requireConfirmBeforePublish": true,
-    "outputDir": ".project-matrix/output"
+    "outputDir": ".project-matrix/output",
+    "defaultPlatforms": ["xiaohongshu", "wechat", "toutiao"],
+    "defaultPlatformsEn": ["x", "linkedin"]
   },
   "screenarc": {
     "enabled": true,

@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import {
+  probeRedbookCliInstalled,
+  runRedbookCli,
+} from "./redbook-cli.js";
 
 export interface RedbookTopicHit {
   name: string;
@@ -30,21 +30,9 @@ async function probeRedbookCli(): Promise<boolean> {
   if (redbookProbeCache && Date.now() - redbookProbeCache.at < PROBE_TTL_MS) {
     return redbookProbeCache.ok;
   }
-  try {
-    if (process.platform === "win32") {
-      await execFileAsync("where", ["redbook"], {
-        timeout: 3_000,
-        windowsHide: true,
-      });
-    } else {
-      await execFileAsync("which", ["redbook"], { timeout: 3_000 });
-    }
-    redbookProbeCache = { at: Date.now(), ok: true };
-    return true;
-  } catch {
-    redbookProbeCache = { at: Date.now(), ok: false };
-    return false;
-  }
+  const ok = await probeRedbookCliInstalled();
+  redbookProbeCache = { at: Date.now(), ok };
+  return ok;
 }
 
 function parseTopicsPayload(stdout: string): RedbookTopicHit[] {
@@ -103,14 +91,9 @@ async function fetchTopicsForKeyword(
 ): Promise<RedbookTopicValidationItem> {
   const start = Date.now();
   try {
-    const { stdout } = await execFileAsync(
-      "redbook",
+    const stdout = await runRedbookCli(
       ["topics", keyword, "--json"],
-      {
-        timeout: timeoutMs,
-        windowsHide: true,
-        maxBuffer: 2 * 1024 * 1024,
-      }
+      timeoutMs
     );
     const topics = parseTopicsPayload(stdout);
     return {

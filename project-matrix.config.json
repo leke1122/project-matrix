@@ -12,7 +12,16 @@
     "audience": "SMB ops leaders in construction / engineering evaluating spreadsheet-based quotation workflows"
   },
   "projectRoots": {
-    "wps-quotation": "E:\\WPS"
+    "wps-quotation": "E:\\WPS",
+    "dwdz": "E:\\dwdz"
+  },
+  "projectBrandOverrides": {
+    "dwdz": {
+      "name": "数字化交付笔记",
+      "author": "飞书对账插件",
+      "tone": "专业、案例导向、少黑话",
+      "audience": "用飞书多维表做销售收款、采购付款对账的财务与业务负责人（电商/贸易/中小企业）"
+    }
   },
   "platforms": {
     "xiaohongshu": {

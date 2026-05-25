@@ -38,6 +38,32 @@ function asStrings(v: unknown): string[] {
   return v.map((x) => String(x).trim()).filter(Boolean);
 }
 
+function parseViralInsightItem(item: unknown): ViralNoteInsight | null {
+  if (!item || typeof item !== "object") return null;
+  const x = item as Record<string, unknown>;
+  const title = String(x.title ?? "").trim();
+  if (!title) return null;
+  const noteIdRaw = String(x.noteId ?? "").trim();
+  const urlRaw = String(x.url ?? "").trim();
+  return {
+    noteId: noteIdRaw || undefined,
+    title,
+    url: urlRaw || undefined,
+    noteType: String(x.noteType ?? "未知"),
+    viralScore:
+      typeof x.viralScore === "number"
+        ? Math.round(x.viralScore)
+        : undefined,
+    primaryDriver: String(x.primaryDriver ?? "mixed"),
+    drivers: asStrings(x.drivers),
+    titleHook: String(x.titleHook ?? ""),
+    contentStrengths: asStrings(x.contentStrengths),
+    visualNotes: asStrings(x.visualNotes),
+    weaknesses: asStrings(x.weaknesses),
+    replicationTip: String(x.replicationTip ?? ""),
+  };
+}
+
 function pickTopNotes(samples: Array<{ keyword: string; notes: XhsSearchNote[] }>, max = 12): XhsSearchNote[] {
   const scored: Array<{ note: XhsSearchNote; score: number }> = [];
   for (const s of samples) {
@@ -145,29 +171,7 @@ export async function analyzeViralAttribution(input: {
   const o = unwrapLlmRecord(raw, ["result", "analysis", "data"]);
   const insightsRaw = Array.isArray(o.insights) ? o.insights : [];
   const insights: ViralNoteInsight[] = insightsRaw
-    .map((item) => {
-      if (!item || typeof item !== "object") return null;
-      const x = item as Record<string, unknown>;
-      const title = String(x.title ?? "").trim();
-      if (!title) return null;
-      return {
-        noteId: String(x.noteId ?? ""),
-        title,
-        url: String(x.url ?? ""),
-        noteType: String(x.noteType ?? "未知"),
-        viralScore:
-          typeof x.viralScore === "number"
-            ? Math.round(x.viralScore)
-            : undefined,
-        primaryDriver: String(x.primaryDriver ?? "mixed"),
-        drivers: asStrings(x.drivers),
-        titleHook: String(x.titleHook ?? ""),
-        contentStrengths: asStrings(x.contentStrengths),
-        visualNotes: asStrings(x.visualNotes),
-        weaknesses: asStrings(x.weaknesses),
-        replicationTip: String(x.replicationTip ?? ""),
-      };
-    })
+    .map(parseViralInsightItem)
     .filter((x): x is ViralNoteInsight => x !== null);
 
   const rpRaw =
@@ -196,29 +200,7 @@ export async function analyzeViralAttribution(input: {
 function parseInsightsFromLlm(raw: unknown): ViralNoteInsight[] {
   const insightsRaw = Array.isArray(raw) ? raw : [];
   return insightsRaw
-    .map((item) => {
-      if (!item || typeof item !== "object") return null;
-      const x = item as Record<string, unknown>;
-      const title = String(x.title ?? "").trim();
-      if (!title) return null;
-      return {
-        noteId: String(x.noteId ?? ""),
-        title,
-        url: String(x.url ?? ""),
-        noteType: String(x.noteType ?? "未知"),
-        viralScore:
-          typeof x.viralScore === "number"
-            ? Math.round(x.viralScore)
-            : undefined,
-        primaryDriver: String(x.primaryDriver ?? "mixed"),
-        drivers: asStrings(x.drivers),
-        titleHook: String(x.titleHook ?? ""),
-        contentStrengths: asStrings(x.contentStrengths),
-        visualNotes: asStrings(x.visualNotes),
-        weaknesses: asStrings(x.weaknesses),
-        replicationTip: String(x.replicationTip ?? ""),
-      };
-    })
+    .map(parseViralInsightItem)
     .filter((x): x is ViralNoteInsight => x !== null);
 }
 
@@ -279,7 +261,7 @@ export async function analyzeResearchCombined(input: {
   const raw = await chatJson<Record<string, unknown>>({
     llm: input.llm,
     system: `你是小红书爆款调研分析师。根据样本笔记与产品理解，一次输出：内容总结、可复用 playbook、爆款归因、本项目复刻方案。
-抄结构不抄原文。playbook 每项 2～4 条即可。无样本时 insights 可为空数组。
+抄结构不抄原文。playbook 每项 2～4 条即可。无样本时 insights 可为空数组，但 playbook 必须写真实中文要点，禁止输出「标题1」「钩子1」等占位符。
 只输出 JSON。`,
     user: JSON.stringify({
       projectName: input.projectName,
@@ -295,36 +277,36 @@ export async function analyzeResearchCombined(input: {
         url: n.url,
       })),
       outputShape: {
-        summary: "200字以内",
+        summary: "string，200字以内，结合样本与产品",
         playbook: {
-          titlePatterns: ["标题1"],
-          openingHooks: ["钩子1"],
-          bodyStructure: ["结构1"],
-          ctaPatterns: ["引流1"],
-          tagStrategy: ["标签1"],
-          coverTips: ["封面1"],
-          avoid: ["避免1"],
+          titlePatterns: ["string，2～4条真实标题公式"],
+          openingHooks: ["string，2～4条开头钩子"],
+          bodyStructure: ["string，2～5条正文段落结构"],
+          ctaPatterns: ["string，2～3条结尾引流话术"],
+          tagStrategy: ["string，2～4条标签策略"],
+          coverTips: ["string，2～4条封面/首帧建议"],
+          avoid: ["string，2～4条应避免写法"],
         },
         insights: [
           {
-            title: "",
-            primaryDriver: "title",
-            drivers: [],
-            titleHook: "",
-            contentStrengths: [],
-            visualNotes: [],
-            replicationTip: "",
+            title: "样本笔记标题",
+            primaryDriver: "title|content|cover|video|engagement|mixed",
+            drivers: ["爆点1"],
+            titleHook: "标题钩子分析",
+            contentStrengths: ["内容优点"],
+            visualNotes: ["画面推断"],
+            replicationTip: "可借鉴点",
           },
         ],
         replicationPlan: {
-          recommendedFormat: "image",
-          rationale: "",
-          titleFormulas: [],
-          structureSteps: [],
-          coverOrThumbnail: [],
-          mustHaveElements: [],
-          avoid: [],
-          projectFit: "",
+          recommendedFormat: "image|video|either",
+          rationale: "为何选该形态",
+          titleFormulas: ["标题公式"],
+          structureSteps: ["正文步骤"],
+          coverOrThumbnail: ["封面建议"],
+          mustHaveElements: ["必备元素"],
+          avoid: ["避免项"],
+          projectFit: "如何结合本项目",
         },
       },
     }),

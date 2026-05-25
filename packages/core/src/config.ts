@@ -7,7 +7,7 @@ import {
   detectLlmProviderId,
   getLlmProviderPreset,
 } from "./llm-providers.js";
-import type { PlatformId } from "./types.js";
+import type { BrandProfile, PlatformId } from "./types.js";
 
 const ConfigSchema = z.object({
   brand: z.object({
@@ -32,6 +32,17 @@ const ConfigSchema = z.object({
     })
     .default({}),
   projectRoots: z.record(z.string()).default({}),
+  /** 按 projectRoots 的 key 覆盖 brand（如 dwdz / wps-quotation） */
+  projectBrandOverrides: z
+    .record(
+      z.object({
+        name: z.string().optional(),
+        author: z.string().optional(),
+        tone: z.string().optional(),
+        audience: z.string().optional(),
+      })
+    )
+    .default({}),
   platforms: z
     .object({
       xiaohongshu: z
@@ -111,6 +122,8 @@ const ConfigSchema = z.object({
       mode: z.enum(["semi", "full", "gen_only"]).default("semi"),
       requireConfirmBeforePublish: z.boolean().default(true),
       outputDir: z.string().default(".project-matrix/output"),
+      /** 为 true 且已配置 LLM 时，草稿结合最新调研报告由 AI 生成；否则用固定模板 */
+      useLlmForDrafts: z.boolean().default(true),
       /** 批量规划默认中文平台 */
       defaultPlatforms: z
         .array(z.enum(["xiaohongshu", "wechat", "toutiao", "douyin", "x", "linkedin"]))
@@ -161,6 +174,28 @@ const ConfigSchema = z.object({
 });
 
 export type MatrixConfig = z.infer<typeof ConfigSchema>;
+
+/** 按项目路径匹配 projectRoots，应用 projectBrandOverrides */
+export function resolveBrandForProject(
+  config: MatrixConfig,
+  projectRoot: string
+): BrandProfile {
+  const resolved = path.resolve(projectRoot);
+  for (const [key, root] of Object.entries(config.projectRoots ?? {})) {
+    if (path.resolve(root) === resolved) {
+      const o = config.projectBrandOverrides?.[key];
+      if (o) {
+        return {
+          name: o.name ?? config.brand.name,
+          author: o.author ?? config.brand.author,
+          tone: o.tone ?? config.brand.tone,
+          audience: o.audience ?? config.brand.audience,
+        };
+      }
+    }
+  }
+  return config.brand;
+}
 
 /** 批量规划平台列表：中文默认 + 可选英文 */
 export function resolvePlanPlatforms(

@@ -5,12 +5,47 @@ import type { CampaignBrief, GeneratedContent, PlatformId } from "./types.js";
 import type { MatrixConfig } from "./config.js";
 import { resolveEnglishGenerator } from "./generate-en.js";
 import { isOverviewSellingPoint } from "./overview.js";
+import { tryGenerateDraftsWithResearch } from "./generate-draft-llm.js";
 import { deepScanProject } from "./deep-scan.js";
 import {
   buildScreenshotGuideTemplate,
   enhanceScreenshotGuideWithLlm,
 } from "./screenshot-guide.js";
 import type { ReplicationPlan } from "./viral-attribution.js";
+
+const XHS_ROUTE_LABELS: Record<string, string> = {
+  "/reconciliation-plugin": "侧栏对账主界面（销售–收款 / 采购–付款）",
+  "/admin/activation-codes": "激活码管理（试用配额）",
+  "/legal/privacy": "隐私政策",
+  "/legal/terms": "服务条款",
+  "GET /api/health": "服务健康检查",
+  本地开发: "本地一键启动",
+  环境变量: "环境配置（含管理密钥）",
+  路由说明: "接口与页面对照",
+  Docker: "Docker 一键部署",
+  文档: "上架与合规文档",
+  飞书插件中心提报版前端: "飞书插件市场上架包",
+  技术栈: "技术栈说明",
+};
+
+function humanizeOverviewModule(line: string): string {
+  const [head, ...rest] = line.split(" — ");
+  const title = head.trim();
+  const detail = rest.join(" — ").trim();
+  if (title.startsWith("/") || title.startsWith("GET ")) {
+    const label = XHS_ROUTE_LABELS[title] ?? `能力：${title.replace(/^\//, "")}`;
+    return detail && !detail.startsWith("|") && detail.length < 48
+      ? `${label}（${detail.slice(0, 40)}）`
+      : label;
+  }
+  if (/^`?\/?[a-z]/.test(title) && title.length < 40) {
+    return detail ? `${title} — ${detail.slice(0, 36)}` : title;
+  }
+  if (detail.length > 50 || detail.includes("|") || detail.includes("npm install")) {
+    return title;
+  }
+  return detail ? `${title} — ${detail}` : title;
+}
 
 function xhsTemplate(brief: CampaignBrief): GeneratedContent {
   const { sellingPoint, brand } = brief;
@@ -47,34 +82,46 @@ ${brand.audience}
 function xhsOverviewTemplate(brief: CampaignBrief): GeneratedContent {
   const { sellingPoint, brand } = brief;
   const projectName = brief.projectName ?? path.basename(brief.projectRoot);
-  const modules = sellingPoint.evidence.slice(0, 10);
+  const modules = sellingPoint.evidence
+    .slice(0, 8)
+    .map(humanizeOverviewModule)
+    .filter((m) => m.length > 2);
 
-  const title = `一篇讲完｜${projectName} 全功能`;
+  const summaryForPost = sellingPoint.summary
+    .replace(/共 \d+ 个能力模块[：:].+$/s, "")
+    .replace(/`[^`]+`/g, "")
+    .slice(0, 280)
+    .trim();
+
+  const title = `一篇讲完｜${projectName} 飞书对账插件`;
   const body = `【适合谁】${brand.audience}
 
-【系统定位】
-${sellingPoint.summary}
+【你在解决什么】
+销售/采购对账还在 Excel 里拉表？字段对不上、月底一团糟？
 
-【功能地图】
+【一句话】
+${summaryForPost || "飞书多维表侧栏对账插件：双模式对账、字段映射、按日期筛选、结果导出。"}
+
+【能做什么（给业务看）】
 ${modules.map((m) => `✅ ${m}`).join("\n")}
 
-【为什么值得单独写一篇总览】
-- 客户沟通时先讲全貌，再拆模块演示，成交更快
-- 一条内容覆盖完整能力，适合收藏转发给决策人
+【为什么值得收藏这篇】
+- 先给老板/财务看全貌，再约 15 分钟演示单个场景
+- 销售–收款、采购–付款分开对，比一张万能表更清晰
 
 【交付亮点】
-${brand.tone} · 真实项目 ${projectName} 落地经验
+${brand.tone} · ${projectName} 真实落地（界面可演示、可导出）
 
 【互动】
-评论「全功能」领取模块清单 / 演示说明。
+评论「对账」领：字段映射清单 + 演示路径说明。
 
-#数字化 #系统交付 #${projectName.slice(0, 8)}`;
+#飞书多维表 #对账 #财务工具 #中小企业 #插件`;
 
   return {
     platform: "xiaohongshu",
     title: title.slice(0, 20),
     body: body.slice(0, 980),
-    tags: ["全功能概览", "数字化交付", projectName.slice(0, 10)],
+    tags: ["飞书多维表", "对账", "财务", projectName.slice(0, 10)],
     imagePaths: [],
     status: "draft",
   };
@@ -300,12 +347,30 @@ export async function generateCampaignArtifacts(
   outputDir: string,
   options?: { config?: MatrixConfig }
 ): Promise<GeneratedContent[]> {
-  const contents: GeneratedContent[] = [];
-  for (const platform of brief.platforms) {
-    const gen = resolveGenerator(platform, brief);
-    if (!gen) continue;
-    contents.push(gen(brief));
-  }
+  const platforms = brief.platforms;
+  const draftResult = options?.config
+    ? await tryGenerateDraftsWithResearch({
+        brief,
+        platforms,
+        config: options.config,
+        fallback: (platform) => {
+          const gen = resolveGenerator(platform, brief);
+          return gen ? gen(brief) : undefined;
+        },
+      })
+    : {
+        contents: platforms
+          .map((p) => {
+            const gen = resolveGenerator(p, brief);
+            return gen ? gen(brief) : null;
+          })
+          .filter((c): c is GeneratedContent => c !== null),
+        usedLlm: false,
+        researchUsed: false,
+      };
+
+  const contents = draftResult.contents;
+  let draftGenerationNote = draftResult.note ?? "";
 
   const dir = outputDir;
   await mkdir(dir, { recursive: true });
@@ -342,9 +407,21 @@ export async function generateCampaignArtifacts(
     "utf-8"
   );
   for (const c of contents) {
+    const bp = (c as GeneratedContent & { titleBlueprint?: unknown }).titleBlueprint;
+    if (bp && c.platform === "xiaohongshu") {
+      await writeFile(
+        path.join(dir, "title-blueprint.json"),
+        JSON.stringify(bp, null, 2),
+        "utf-8"
+      );
+      draftGenerationNote += ` 小红书标题已按调研爆款结构生成，见 title-blueprint.json。`;
+    }
+    const { titleBlueprint: _tb, ...rest } = c as GeneratedContent & {
+      titleBlueprint?: unknown;
+    };
     await writeFile(
-      path.join(dir, `${c.platform}.md`),
-      `# ${c.title}\n\n${c.body}\n`,
+      path.join(dir, `${rest.platform}.md`),
+      `# ${rest.title}\n\n${rest.body}\n`,
       "utf-8"
     );
   }
@@ -373,6 +450,9 @@ export async function generateCampaignArtifacts(
       `> 半自动模式：确认后执行 \`matrix publish --campaign ${brief.campaignId}\`；头条请复制 toutiao.md 到主号后台发布。`,
       brief.platforms.some((p) => p === "x" || p === "linkedin")
         ? `> 英文草稿（x.md / linkedin.md）：请手动复制到 X / LinkedIn 主号发布；发布前请脱敏客户名与金额。`
+        : "",
+      draftGenerationNote
+        ? `> ${draftGenerationNote}`
         : "",
     ].join("\n"),
     "utf-8"

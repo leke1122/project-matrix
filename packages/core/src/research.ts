@@ -31,6 +31,8 @@ import {
   fetchMpDataResearchSamples,
   probeMpDataConsole,
 } from "./adapters/mp-data-console.js";
+import { enrichNotesWithRedbookViral } from "./adapters/redbook-viral.js";
+import { pickTopResearchNotes } from "./load-viral-research.js";
 import {
   buildScreenshotGuideTemplate,
   type ScreenshotShot,
@@ -148,6 +150,41 @@ function normalizePlaybook(
   };
 }
 
+/** LLM 常把 prompt 里的示例占位符原样返回（标题1、钩子1…） */
+const PLAYBOOK_STUB_RE =
+  /^(标题\d*|钩子\d*|结构\d*|引流\d*|标签\d*|封面\d*|避免\d*)$/i;
+
+function playbookItemIsStub(s: string): boolean {
+  return PLAYBOOK_STUB_RE.test(s.trim());
+}
+
+function playbookIsPromptStub(playbook: ViralStructureReport["playbook"]): boolean {
+  const all = [
+    ...playbook.titlePatterns,
+    ...playbook.openingHooks,
+    ...playbook.bodyStructure,
+    ...playbook.ctaPatterns,
+    ...playbook.tagStrategy,
+    ...playbook.coverTips,
+    ...playbook.avoid,
+  ];
+  if (!all.length) return false;
+  const stubs = all.filter(playbookItemIsStub).length;
+  return stubs >= Math.max(2, Math.ceil(all.length * 0.5));
+}
+
+function emptyPlaybook(): ViralStructureReport["playbook"] {
+  return {
+    titlePatterns: [],
+    openingHooks: [],
+    bodyStructure: [],
+    ctaPatterns: [],
+    tagStrategy: [],
+    coverTips: [],
+    avoid: [],
+  };
+}
+
 function parseAnalysisLlmPayload(data: unknown): {
   playbook: ViralStructureReport["playbook"];
   summary: string;
@@ -203,6 +240,8 @@ export interface ViralStructureReport {
   manualSampleCount?: number;
   /** 样本来源摘要（MCP / 粘贴 / 无样本） */
   sampleSourceSummary?: string;
+  /** 调研质量提示（占位符、无样本等） */
+  reportWarnings?: string[];
   /** mp-data-console 公众号库采样 */
   mpDataConsoleRequested?: boolean;
   mpDataConsoleEnabled?: boolean;
@@ -210,6 +249,8 @@ export interface ViralStructureReport {
   /** 配图/截图指引（Markdown） */
   screenshotGuideMarkdown?: string;
   screenshotShots?: ScreenshotShot[];
+  /** lucasygu/redbook CLI 爆款拆解（若已安装） */
+  redbookViral?: import("./adapters/redbook-viral.js").RedbookViralEnrichment;
 }
 
 export async function runViralResearch(input: {
@@ -557,6 +598,16 @@ export async function runViralResearch(input: {
     replicationPlan: combined.replicationPlan,
   };
 
+  if (playbookIsPromptStub(analysis.playbook)) {
+    analysis.playbook = emptyPlaybook();
+  }
+  const reportWarnings: string[] = [];
+  if (playbookIsPromptStub(combined.playbook)) {
+    reportWarnings.push(
+      "AI 返回了提示词占位符（如「标题1」「钩子1」），已按项目信息自动补全；建议小号登录成功或有样本后重新点「AI 爆款调研」。"
+    );
+  }
+
   if (!analysis.summary.trim()) {
     analysis.summary =
       keywordResult.contentAngle ||
@@ -626,6 +677,36 @@ export async function runViralResearch(input: {
   }
 
   const totalSampleNotes = samples.reduce((n, s) => n + s.notes.length, 0);
+
+  if (
+    !attribution.replicationPlan.titleFormulas.length &&
+    analysis.playbook.titlePatterns.length > 0
+  ) {
+    attribution.replicationPlan = {
+      ...attribution.replicationPlan,
+      titleFormulas: analysis.playbook.titlePatterns.slice(0, 5),
+      structureSteps: analysis.playbook.bodyStructure.length
+        ? analysis.playbook.bodyStructure
+        : ["痛点", "案例背景", "做法步骤", "结果/清单"],
+      coverOrThumbnail: analysis.playbook.coverTips.length
+        ? analysis.playbook.coverTips
+        : ["封面大字痛点或结果", "产品界面缩略图打码"],
+      mustHaveElements: [
+        ...analysis.playbook.openingHooks.slice(0, 2),
+        ...analysis.playbook.ctaPatterns.slice(0, 2),
+      ].filter(Boolean),
+      rationale:
+        attribution.replicationPlan.rationale?.trim() ||
+        (totalSampleNotes > 0
+          ? "基于样本笔记结构与产品理解归纳。"
+          : "无小红书样本，由产品理解与 playbook 推断，建议补样本后重跑。"),
+      projectFit:
+        attribution.replicationPlan.projectFit?.trim() ||
+        pu.oneLinePitch ||
+        keywordResult.contentAngle,
+    };
+  }
+
   const hasXhsSamples = samples.some(
     (s) =>
       s.notes.length > 0 &&
@@ -646,6 +727,9 @@ export async function runViralResearch(input: {
   if (totalSampleNotes === 0) {
     sampleSourceSummary =
       "无平台样本：playbook 与复刻方案为 AI 推断，非真实爆款拆解。请勾选 MCP / mp-data-console 或粘贴对标链接后重跑。";
+    reportWarnings.push(
+      "未采集到小红书/公众号样本（常见原因：调研小号未登录、MCP 未连接）。上方结构为推断稿，非对标爆款拆解。"
+    );
   } else {
     sampleSourceSummary = `${parts.join(" + ") || "混合来源"}，共 ${totalSampleNotes} 条样本。`;
   }
@@ -660,6 +744,33 @@ export async function runViralResearch(input: {
         replicationPlan: attribution.replicationPlan,
       })
     : null;
+
+  const previewForRedbook: ViralStructureReport = {
+    generatedAt: new Date().toISOString(),
+    projectRoot,
+    projectName: meta.name,
+    keywords: keywordResult.keywords,
+    samples,
+    playbook: analysis.playbook,
+  };
+  const topForRedbook = pickTopResearchNotes(previewForRedbook, 5);
+  const redbookUrls = [
+    ...new Set([
+      ...manualUrls,
+      ...topForRedbook.map((n) => n.url).filter((u): u is string => !!u),
+    ]),
+  ].slice(0, 3);
+  const redbookViral =
+    redbookUrls.length > 0
+      ? await enrichNotesWithRedbookViral({
+          urls: redbookUrls,
+          maxUrls: 3,
+          tryViralTemplate: redbookUrls.length <= 3,
+        })
+      : undefined;
+  if (redbookViral && !redbookViral.available && redbookViral.skippedReason) {
+    reportWarnings.push(redbookViral.skippedReason);
+  }
 
   const report: ViralStructureReport = {
     generatedAt: new Date().toISOString(),
@@ -687,8 +798,10 @@ export async function runViralResearch(input: {
       ? samples.find((s) => s.keyword === "手动粘贴链接")?.notes.length ?? 0
       : 0,
     sampleSourceSummary,
+    reportWarnings: reportWarnings.length ? reportWarnings : undefined,
     screenshotGuideMarkdown: screenshotGuide?.markdown,
     screenshotShots: screenshotGuide?.shots,
+    redbookViral,
   };
 
   const dir = path.join(projectRoot, ".project-matrix", "research");
@@ -733,6 +846,9 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
       : "",
     r.manualSampleUrls?.length
       ? `**粘贴链接**: ${r.manualSampleUrls.length} 条`
+      : "",
+    r.reportWarnings?.length
+      ? `> ⚠️ ${r.reportWarnings.join(" ")}`
       : "",
     ``,
   ];
@@ -820,6 +936,21 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
     }
   } else if (tv?.skippedReason) {
     lines.push(`## 话题校验（redbook）`, ``, `> ${tv.skippedReason}`, ``);
+  }
+
+  if (r.redbookViral?.available && r.redbookViral.items?.length) {
+    lines.push(`## redbook 爆款拆解（CLI）`, ``);
+    for (const item of r.redbookViral.items) {
+      lines.push(`### ${item.command} · ${item.url.slice(0, 48)}`, ``);
+      lines.push(item.output.slice(0, 2500), ``);
+    }
+  } else if (r.redbookViral?.skippedReason) {
+    lines.push(
+      `## redbook 爆款拆解`,
+      ``,
+      `> ${r.redbookViral.skippedReason}`,
+      ``
+    );
   }
 
   lines.push(`## 样本笔记（按关键词）`);

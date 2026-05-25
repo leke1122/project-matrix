@@ -10,6 +10,8 @@ export {
   getMpDataConsoleResearchMode,
   resolveMpDataConsoleInstallDir,
   resolveMpDataConsoleUiUrl,
+  resolveBrandForProject,
+  resolvePlanPlatforms,
 } from "./config.js";
 export * from "./scan.js";
 export * from "./overview.js";
