@@ -3,8 +3,12 @@ const $ = (sel) => document.querySelector(sel);
 const RECENT_KEY = "pm_recentProjects";
 const XHS_MCP_KEY = "pm_useXhsMcp";
 const MP_DATA_KEY = "pm_useMpDataConsole";
+const WEB_SEARCH_KEY = "pm_useWebSearch";
+const TOOL_KB_KEY = "pm_useToolKnowledgeBase";
 const FAST_RESEARCH_KEY = "pm_fastResearch";
 const MANUAL_URLS_KEY = "pm_manualSampleUrls";
+const WORK_MODE_KEY = "pm_workMode";
+const SCENARIO_TOPIC_KEY = "pm_scenarioTopic";
 const XHS_QRCODE_COOLDOWN_KEY = "pm_xhsQrcodeCooldownUntil";
 const XHS_QRCODE_COOLDOWN_MS = 30 * 60_000;
 const PREFLIGHT_CACHE_MS = 5 * 60_000;
@@ -23,7 +27,50 @@ const state = {
   xhsMcpStatus: null,
   mpDataConsoleStatus: null,
   xhsResearchLimits: { maxSearchesPerRun: 3, delayBetweenSearchesMs: 12000 },
+  /** 调研报告原始 Markdown，供一键复制 */
+  researchMarkdown: "",
 };
+
+function getWorkMode() {
+  return $("#modeExpert")?.checked ? "expert" : "project";
+}
+
+function applyWorkModeUi() {
+  const expert = getWorkMode() === "expert";
+  $("#scenarioTopicLabel")?.classList.toggle("hidden", !expert);
+  $("#scenarioTopic")?.classList.toggle("hidden", !expert);
+  $("#scenarioTopicHint")?.classList.toggle("hidden", !expert);
+  $("#projectRootLabel")?.classList.toggle("hidden", expert);
+  $("#projectPathRow")?.classList.toggle("hidden", expert);
+  $("#btnPickFolder")?.classList.toggle("hidden", expert);
+  $("#recentProjects")?.closest(".recent-row")?.classList.toggle("hidden", expert);
+  $("#btnScan")?.classList.toggle("hidden", expert);
+  document.querySelector(".sp-hint")?.classList.toggle("hidden", expert);
+  const spSection = $("#sellingPoints")?.closest("section");
+  spSection?.classList.toggle("hidden", expert);
+  const step1 = document.querySelector(".workflow-step");
+  if (step1?.textContent?.includes("步骤 1")) {
+    step1.classList.toggle("hidden", expert);
+  }
+  localStorage.setItem(WORK_MODE_KEY, expert ? "expert" : "project");
+}
+
+function initWorkMode() {
+  const saved = localStorage.getItem(WORK_MODE_KEY);
+  if (saved === "expert") {
+    const el = $("#modeExpert");
+    if (el) el.checked = true;
+  }
+  const topic = localStorage.getItem(SCENARIO_TOPIC_KEY);
+  if (topic && $("#scenarioTopic")) $("#scenarioTopic").value = topic;
+  applyWorkModeUi();
+  $("#modeProject")?.addEventListener("change", applyWorkModeUi);
+  $("#modeExpert")?.addEventListener("change", applyWorkModeUi);
+  $("#scenarioTopic")?.addEventListener("change", () => {
+    const v = $("#scenarioTopic")?.value?.trim();
+    if (v) localStorage.setItem(SCENARIO_TOPIC_KEY, v);
+  });
+}
 
 function switchView(view) {
   state.currentView = view;
@@ -234,6 +281,12 @@ async function api(path, options = {}, timeoutMs = 0) {
         `请求超时（超过 ${min} 分钟）。勾选调研小号时建议预留 25～45 分钟；可取消「调研小号」做纯 AI（约 10 分钟），或在 config 里减小 maxTotalKeywordSearches`
       );
     }
+    const msg = e?.message || String(e);
+    if (/fetch failed|failed to fetch|networkerror/i.test(msg)) {
+      throw new Error(
+        "网络请求失败：安装过程可能仍在后台进行（需 5～15 分钟）。若反复失败，请在终端运行 npm run setup:wechat-console 查看详细日志。"
+      );
+    }
     throw e;
   } finally {
     if (timer) clearTimeout(timer);
@@ -250,6 +303,7 @@ function toast(msg, isError = false) {
 
 function mdToHtml(md) {
   if (!md) return "<p class='muted'>暂无内容</p>";
+  if (typeof md !== "string") md = String(md);
   return md
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -435,6 +489,9 @@ function showResearchLoading(message) {
   $("#tabResearch")?.classList.add("hidden");
   $("#researchLoadingText").textContent = message;
   $("#researchFileHint").textContent = "";
+  state.researchMarkdown = "";
+  const copyBtn = $("#btnCopyResearch");
+  if (copyBtn) copyBtn.disabled = true;
 }
 
 function hideResearchLoading() {
@@ -448,6 +505,9 @@ function showResearchResult(data) {
   $("#detail")?.classList.add("hidden");
   $("#researchView")?.classList.remove("hidden");
   const md = data.markdown || "";
+  state.researchMarkdown = md;
+  const copyBtn = $("#btnCopyResearch");
+  if (copyBtn) copyBtn.disabled = !md.trim();
   let banner = "";
   if (data.fromCache) {
     const when = data.generatedAt?.slice(0, 16).replace("T", " ") || "未知时间";
@@ -463,18 +523,59 @@ function showResearchResult(data) {
     const warn = data.sampleSourceSummary.includes("无平台样本");
     banner += `<p class="report-cache-banner${warn ? " warn" : ""}">${escapeHtml(data.sampleSourceSummary)}</p>`;
   }
+  if (data.researchMode === "expert" && !data.fromCache) {
+    banner += `<p class="report-cache-banner">行业深度研究 · 场景：<strong>${escapeHtml(data.scenarioTopic || "")}</strong> · 含可售卖行业报告、媒体包（配图+视频脚本）</p>`;
+  }
+  if (data.industryReportPath && !data.fromCache) {
+    banner += `<p class="report-cache-banner">📄 行业报告（可售卖）：<code>${escapeHtml(data.industryReportPath)}</code></p>`;
+  }
+  if (data.mediaPackPath && !data.fromCache) {
+    banner += `<p class="report-cache-banner">🎬 媒体包（配图+视频）：<code>${escapeHtml(data.mediaPackPath)}</code></p>`;
+  }
+  if (data.industryReport?.executiveSummary && !data.fromCache) {
+    banner += `<p class="report-cache-banner"><strong>执行摘要</strong>：${escapeHtml(data.industryReport.executiveSummary.slice(0, 280))}…</p>`;
+  }
+  if (data.projectRoot) {
+    setProjectRoot(data.projectRoot);
+    $("#projectRoot").value = data.projectRoot;
+  }
+  if (data.researchMode === "expert") {
+    state.sellingPoints = [
+      {
+        id: "sp-expert-scenario",
+        kind: "overview",
+        title: data.scenarioTopic || data.projectName || "专家场景",
+        summary:
+          data.expertSolution?.summary?.slice(0, 300) ||
+          "专家引流场景 · 见调研报告一体化方案",
+        evidence: (data.expertSolution?.contentHooks || []).slice(0, 5),
+        source: "overview-synthetic",
+      },
+    ];
+    renderSellingPoints();
+    updateEmptyStateAfterScan(1);
+  }
   $("#tabResearch").innerHTML =
     banner +
     (md
       ? mdToHtml(md)
       : "<p class='muted'>报告为空，请查看项目目录下 .project-matrix/research/</p>");
-  const pathHint = data.markdownPath || data.reportPath || "";
-  $("#researchFileHint").textContent = pathHint ? `已保存到：${pathHint}` : "";
+  const paths = [
+    data.markdownPath,
+    data.industryReportPath,
+    data.mediaPackPath,
+  ].filter(Boolean);
+  $("#researchFileHint").textContent = paths.length
+    ? `已保存：${paths.join(" · ")}`
+    : "";
   const root = data.projectRoot || "";
   const name = data.projectName || "";
-  $("#researchMeta").textContent = root
-    ? `项目：${name || root} · ${root}`
-    : "关键词 · 样本笔记 · 标题/结构 playbook";
+  $("#researchMeta").textContent =
+    data.researchMode === "expert"
+      ? `行业深度研究 · ${data.scenarioTopic || name} · ${root}`
+      : root
+        ? `项目：${name || root} · ${root}`
+        : "关键词 · 样本笔记 · 标题/结构 playbook";
 }
 
 function showResearchError(message) {
@@ -483,6 +584,23 @@ function showResearchError(message) {
   $("#researchView")?.classList.remove("hidden");
   $("#tabResearch").innerHTML = `<p class="muted"><strong>调研失败</strong><br>${escapeHtml(message)}</p>`;
   $("#researchFileHint").textContent = "";
+  state.researchMarkdown = "";
+  const copyBtn = $("#btnCopyResearch");
+  if (copyBtn) copyBtn.disabled = true;
+}
+
+async function copyResearchReport() {
+  const text = state.researchMarkdown?.trim() || "";
+  if (!text) {
+    toast("暂无可复制的报告内容", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`已复制报告（约 ${text.length} 字）`);
+  } catch {
+    toast("复制失败，请检查浏览器剪贴板权限", true);
+  }
 }
 
 function escapeHtml(s) {
@@ -507,6 +625,23 @@ function getUseMpDataConsole() {
 
 function getUseXhsMcp() {
   return $("#useXhsMcp")?.checked === true;
+}
+
+function getUseWebSearch() {
+  return $("#useWebSearch")?.checked === true;
+}
+
+function getUseToolKnowledgeBase() {
+  return $("#useToolKnowledgeBase")?.checked !== false;
+}
+
+function getResearchSourcesPayload() {
+  return {
+    xiaohongshu: getUseXhsMcp(),
+    wechatMp: getUseMpDataConsole(),
+    web: getUseWebSearch(),
+    toolKnowledgeBase: getUseToolKnowledgeBase(),
+  };
 }
 
 function parseManualSampleUrls(text) {
@@ -540,6 +675,7 @@ async function refreshWechatConsoleView() {
       const parts = [data.message || ""];
       if (!data.installed) parts.push("尚未安装，请点「一键安装」");
       else if (!data.venvReady) parts.push("缺少 Python 虚拟环境，请点「一键安装」");
+      else if (!data.online) parts.push("已安装，请点「启动服务」");
       statusEl.textContent = parts.filter(Boolean).join(" · ");
     }
     if (frame && data.uiBaseUrl && data.online) {
@@ -547,12 +683,28 @@ async function refreshWechatConsoleView() {
         frame.src = data.uiBaseUrl;
       }
     }
+    const setupBtn = $("#btnMpSetup");
+    if (setupBtn) {
+      setupBtn.disabled = !!(data.installed && data.venvReady);
+      setupBtn.textContent =
+        data.installed && data.venvReady ? "已安装" : "一键安装";
+    }
   } catch (e) {
     if (statusEl) statusEl.textContent = e?.message || String(e);
   }
 }
 
 async function setupMpDataConsole() {
+  try {
+    const st = await api("/api/mp-data-console/status");
+    if (st.installed && st.venvReady) {
+      toast("公众号库已安装，请点「启动服务」或「刷新」");
+      await refreshWechatConsoleView();
+      return;
+    }
+  } catch {
+    /* 继续安装流程 */
+  }
   if (
     !confirm(
       "将 clone mp-data-console 到 vendor/mp-data-console 并安装 Python/Node 依赖，可能需要 5～15 分钟。继续？"
@@ -560,17 +712,33 @@ async function setupMpDataConsole() {
   ) {
     return;
   }
-  toast("正在安装公众号库组件…");
+  toast("正在安装公众号库组件…（请勿关闭页面，约 5～15 分钟）");
   const data = await api("/api/mp-data-console/setup", { method: "POST" }, 900_000);
-  toast(data.message, !data.ok);
+  if (!data.ok && Array.isArray(data.log) && data.log.length) {
+    console.error("[mp-data-console setup]", data.log.join("\n"));
+    const tail = String(data.log.at(-1) ?? "").slice(-800);
+    if (tail) toast(`${data.message}\n${tail}`, true);
+    else toast(data.message, true);
+  } else {
+    toast(data.message, !data.ok);
+  }
   await refreshWechatConsoleView();
 }
 
 async function startMpDataConsole() {
   toast("正在启动公众号库…");
   const data = await api("/api/mp-data-console/start", { method: "POST" }, 120_000);
-  toast(data.backend?.message || data.message || "已请求启动", !data.ok);
-  setTimeout(() => refreshWechatConsoleView(), 3000);
+  const backendMsg = data.backend?.message || "";
+  const frontendMsg = data.frontend?.message || "";
+  const ok = data.backend?.ok || data.ok;
+  toast(
+    [backendMsg, frontendMsg].filter(Boolean).join(" · ") ||
+      data.message ||
+      "已请求启动",
+    !ok
+  );
+  setTimeout(() => refreshWechatConsoleView(), 2000);
+  setTimeout(() => refreshWechatConsoleView(), 8000);
 }
 
 function initWechatConsolePage() {
@@ -620,6 +788,64 @@ function initMpDataConsoleOption() {
     refreshMpDataConsoleHint();
   });
   refreshMpDataConsoleHint();
+}
+
+async function refreshWebSearchHint() {
+  const hint = $("#webSearchHint");
+  if (!hint) return;
+  if (!getUseWebSearch()) {
+    hint.textContent = "未勾选：不检索互联网公开内容";
+    return;
+  }
+  hint.textContent = "正在检测互联网检索…";
+  try {
+    const data = await api("/api/research/web-search/status");
+    const serper = data.hasSerperKey ? "Serper" : "Jina（免 Key）";
+    hint.textContent = data.available
+      ? `可用 · ${data.message} · 当前倾向 ${serper}`
+      : `异常：${data.message || "未知"}`;
+  } catch (e) {
+    hint.textContent = `检测失败：${e?.message || e}`;
+  }
+}
+
+function initWebSearchOption() {
+  const el = $("#useWebSearch");
+  if (!el) return;
+  const saved = localStorage.getItem(WEB_SEARCH_KEY);
+  el.checked = saved === null ? true : saved !== "0";
+  el.addEventListener("change", () => {
+    localStorage.setItem(WEB_SEARCH_KEY, el.checked ? "1" : "0");
+    refreshWebSearchHint();
+  });
+  refreshWebSearchHint();
+}
+
+async function refreshToolKbHint() {
+  const hint = $("#toolKbHint");
+  if (!hint) return;
+  if (!getUseToolKnowledgeBase()) {
+    hint.textContent = "未勾选：不使用工具知识库选型";
+    return;
+  }
+  const cfg = state.config?.research?.toolKnowledgeBase;
+  const repo = cfg?.githubRepo?.trim();
+  const local = cfg?.localPath || "expert-ip/tool-knowledge";
+  hint.textContent = repo
+    ? `已启用 · GitHub: ${repo} · 本地: ${local}`
+    : `已启用 · 本地知识库: ${local}`;
+}
+
+function initToolKnowledgeBaseOption() {
+  const el = $("#useToolKnowledgeBase");
+  if (!el) return;
+  const saved = localStorage.getItem(TOOL_KB_KEY);
+  el.checked = saved === null ? true : saved !== "0";
+  el.addEventListener("change", () => {
+    localStorage.setItem(TOOL_KB_KEY, el.checked ? "1" : "0");
+    refreshToolKbHint();
+  });
+  refreshToolKbHint();
 }
 
 async function ensureXhsMcpChecked() {
@@ -1134,8 +1360,16 @@ async function preflightLlmBeforeResearch() {
 }
 
 async function runViralResearch() {
+  const workMode = getWorkMode();
+  const scenarioTopic = $("#scenarioTopic")?.value?.trim() || "";
   const projectRoot = $("#projectRoot").value.trim();
-  if (!projectRoot) {
+  if (workMode === "expert") {
+    if (!scenarioTopic) {
+      toast("专家模式请填写行业/场景，如：中小型模具企业生产管理", true);
+      return;
+    }
+    localStorage.setItem(SCENARIO_TOPIC_KEY, scenarioTopic);
+  } else if (!projectRoot) {
     toast("请先选择项目路径", true);
     return;
   }
@@ -1169,14 +1403,22 @@ async function runViralResearch() {
     }
   }
 
+  const useWeb = getUseWebSearch();
+  const expert = workMode === "expert";
   showResearchLoading(
-    useXhsMcp
-      ? getFastResearch()
-        ? `快速调研：AI + 小红书（约 4 个关键词，预计 8～15 分钟）…`
-        : `完整调研：AI + 小红书（${formatResearchLimits(state.xhsResearchLimits)}，约 ${timeoutMin} 分钟）…`
-      : getFastResearch()
-        ? "快速调研：纯 AI（约 5～8 分钟）…"
-        : "正在调研：深度扫描 → 产品理解 → 关键词（约 10 分钟，纯 AI）…"
+    expert
+      ? useXhsMcp
+        ? `专家引流调研：行业分析 + 热帖采样 + 一体化方案（约 10～20 分钟）…`
+        : useWeb
+          ? `专家引流调研：行业分析 + 互联网采样 + 方案 + 配图建议（约 10～15 分钟）…`
+          : `专家引流调研：行业分析 + 方案生成（约 8～12 分钟）…`
+      : useXhsMcp
+        ? getFastResearch()
+          ? `快速调研：AI + 小红书（约 4 个关键词，预计 8～15 分钟）…`
+          : `完整调研：AI + 小红书（${formatResearchLimits(state.xhsResearchLimits)}，约 ${timeoutMin} 分钟）…`
+        : getFastResearch()
+          ? "快速调研：纯 AI（约 5～8 分钟）…"
+          : "正在调研：深度扫描 → 产品理解 → 关键词（约 10 分钟，纯 AI）…"
   );
   toast(
     useXhsMcp
@@ -1194,9 +1436,13 @@ async function runViralResearch() {
       {
         method: "POST",
         body: JSON.stringify({
-          projectRoot,
+          projectRoot: expert ? "" : projectRoot,
+          mode: workMode,
+          scenarioTopic: expert ? scenarioTopic : undefined,
           useXhsMcp,
           useMpDataConsole: getUseMpDataConsole(),
+          useWebSearch: useWeb,
+          researchSources: getResearchSourcesPayload(),
           fastMode: getFastResearch(),
           manualSampleUrls,
         }),
@@ -1559,7 +1805,7 @@ async function plan() {
       await selectCampaign(first);
     }
     const platformHint = includeEnglish
-      ? "全功能概览 × 小红书+公众号+头条+X+LinkedIn"
+      ? "全功能概览 × 小红书+公众号+头条+X+LinkedIn+Facebook"
       : "全功能概览 × 小红书+公众号+头条";
     toast(
       `批量规划完成：已创建 ${n} 条活动（${platformHint}）。请在「活动队列」选择后点「生成草稿」`
@@ -1677,8 +1923,11 @@ function setupTabs() {
 }
 
 initAppNavigation();
+initWorkMode();
 initXhsMcpOption();
 initMpDataConsoleOption();
+initWebSearchOption();
+initToolKnowledgeBaseOption();
 initWechatConsolePage();
 $("#projectRoot").value = state.projectRoot;
 renderRecentProjects();
@@ -1698,6 +1947,9 @@ $("#btnResearch").addEventListener("click", () =>
   runViralResearch().catch((e) => toast(e.message, true))
 );
 $("#btnCloseResearch")?.addEventListener("click", hideResearchView);
+$("#btnCopyResearch")?.addEventListener("click", () =>
+  copyResearchReport().catch((e) => toast(e.message, true))
+);
 $("#btnTestLlm").addEventListener("click", () =>
   testLlmApi().catch((e) => toast(e.message, true))
 );

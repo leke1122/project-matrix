@@ -12,7 +12,7 @@
         <span class="logo">◇</span>
         <div>
           <h1>Project Matrix</h1>
-          <p class="subtitle">本地自媒体矩阵控制台 · 半自动发布</p>
+          <p class="subtitle">AI 深度调研 · 行业报告 · 多平台内容矩阵</p>
         </div>
       </div>
 
@@ -49,8 +49,32 @@
     <main id="viewWorkspace" class="layout view-page">
       <aside class="panel sidebar">
         <section>
-          <label for="projectRoot">项目路径</label>
-          <div class="row path-row">
+          <label class="research-option block-label">工作模式</label>
+          <div class="row mode-row">
+            <label class="research-option">
+              <input type="radio" name="workMode" id="modeProject" value="project" checked />
+              <span>深度研究 · 项目能力（扫描本地仓库）</span>
+            </label>
+            <label class="research-option">
+              <input type="radio" name="workMode" id="modeExpert" value="expert" />
+              <span>深度研究 · 行业报告（可售卖 · 场景2）</span>
+            </label>
+          </div>
+          <label for="scenarioTopic" id="scenarioTopicLabel" class="hidden block-label"
+            >行业 / 场景</label
+          >
+          <input
+            id="scenarioTopic"
+            type="text"
+            class="hidden"
+            spellcheck="false"
+            placeholder="例：中小型模具厂生产管理利润分析"
+          />
+          <p id="scenarioTopicHint" class="hint hidden">
+            多轮互联网深度调研 → 可售卖行业白皮书 + 配图/视频脚本 + 各平台引流稿结构
+          </p>
+          <label for="projectRoot" id="projectRootLabel">项目路径</label>
+          <div class="row path-row" id="projectPathRow">
             <input
               id="projectRoot"
               type="text"
@@ -69,7 +93,7 @@
             </select>
             <button type="button" id="btnScan" class="btn primary">扫描卖点</button>
           </div>
-          <p class="workflow-step">步骤 2 · 生成调研报告（显示在右侧）</p>
+          <p class="workflow-step">步骤 2 · 深度研究（报告 + 行业白皮书 + 媒体包）</p>
           <label class="research-option">
             <input type="checkbox" id="fastResearch" checked />
             <span>快速调研（推荐 · 约 4 词 / 少等批间 · 8～15 分钟）</span>
@@ -82,7 +106,17 @@
             <input type="checkbox" id="useMpDataConsole" checked />
             <span>公众号库 · mp-data-console 本地正文检索（需先抓取对标号）</span>
           </label>
+          <label class="research-option">
+            <input type="checkbox" id="useWebSearch" checked />
+            <span>互联网搜集 · DuckDuckGo + 百度 + Jina（免 API Key）</span>
+          </label>
+          <label class="research-option">
+            <input type="checkbox" id="useToolKnowledgeBase" checked />
+            <span>工具知识库 · GitHub/本地 KB + 互联网新工具综合选型</span>
+          </label>
           <p id="mpDataConsoleHint" class="hint xhs-mcp-hint">mp-data-console · 检测中…</p>
+          <p id="webSearchHint" class="hint xhs-mcp-hint">互联网检索 · 检测中…</p>
+          <p id="toolKbHint" class="hint xhs-mcp-hint">工具知识库 · 检测中…</p>
           <p id="xhsMcpHint" class="hint xhs-mcp-hint">未勾选：纯 AI。勾选：用小号 MCP 搜笔记，不代替主号发布</p>
           <label for="manualSampleUrls" class="research-option block-label">
             粘贴对标链接（可选 · 每行一条）
@@ -107,7 +141,7 @@
             <img id="xhsQrcodeImg" class="xhs-qrcode hidden" alt="小红书登录二维码" />
           </div>
           <button type="button" id="btnResearch" class="btn primary research-btn">
-            AI 爆款调研
+            开始深度研究
           </button>
           <p class="hint">「扫描卖点」≠ 调研报告；要点上方蓝色「AI 爆款调研」</p>
         </section>
@@ -118,7 +152,7 @@
             <div class="section-head-actions">
               <label class="checkbox-inline">
                 <input type="checkbox" id="chkIncludeEnglish" />
-                含英文平台 (X + LinkedIn)
+                含海外平台 (X + LinkedIn + Facebook)
               </label>
               <button type="button" id="btnPlanAll" class="btn ghost sm">批量规划</button>
             </div>
@@ -161,7 +195,18 @@
               <h2>爆款调研报告</h2>
               <p id="researchMeta" class="muted">关键词 · 样本笔记 · 标题/结构 playbook</p>
             </div>
-            <button type="button" id="btnCloseResearch" class="btn ghost sm">关闭</button>
+            <div class="detail-actions">
+              <button
+                type="button"
+                id="btnCopyResearch"
+                class="btn ghost sm"
+                title="复制完整 Markdown 报告"
+                disabled
+              >
+                一键复制
+              </button>
+              <button type="button" id="btnCloseResearch" class="btn ghost sm">关闭</button>
+            </div>
           </div>
           <p id="researchFileHint" class="hint"></p>
           <div id="researchLoading" class="research-loading">

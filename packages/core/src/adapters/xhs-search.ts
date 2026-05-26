@@ -577,9 +577,11 @@ export async function searchXiaohongshuNotes(input: {
   ];
 
   const errors: string[] = [];
-  const SEARCH_TIMEOUT_MS = 45_000;
+  const SEARCH_TIMEOUT_MS = 18_000;
+  let timedOut = false;
 
   for (const ep of endpoints) {
+    if (timedOut && ep.method === "POST") continue;
     try {
       const res = await fetchWithTimeout(
         ep.url,
@@ -617,7 +619,9 @@ export async function searchXiaohongshuNotes(input: {
       }
       errors.push(`${ep.url} → 200 but 0 notes`);
     } catch (e) {
-      errors.push(`${ep.url} → ${e instanceof Error ? e.message : String(e)}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      errors.push(`${ep.url} → ${msg}`);
+      if (msg.includes("请求超时")) timedOut = true;
     }
   }
 

@@ -1,0 +1,17 @@
+{
+  "categories": [
+    { "id": "wps-stack", "label": "WPS/金山文档主能力", "examples": ["WPS多维表格", "AirScript", "金山文档"] },
+    { "id": "automation", "label": "自动化/数据管道", "examples": ["n8n", "Make"] },
+    { "id": "rpa", "label": "RPA/桌面自动化", "examples": ["影刀", "实在RPA"] },
+    { "id": "bi", "label": "BI/老板看板", "examples": ["Metabase", "Power BI"] },
+    { "id": "data", "label": "数据处理/ETL", "examples": ["Power Query", "dbt"] },
+    { "id": "ai", "label": "AI/智能体", "examples": ["Dify", "Coze"] },
+    { "id": "erp-lite", "label": "轻量ERP/进销存", "examples": ["简道云", "金蝶精斗云"] },
+    { "id": "mes-lite", "label": "生产/工单轻量", "examples": ["黑湖小工单"] },
+    { "id": "crm", "label": "CRM/销售", "examples": ["纷享销客", "HubSpot"] },
+    { "id": "foreign-trade", "label": "外贸/跨境", "examples": ["小满OKKI"] },
+    { "id": "finance", "label": "财务/报销", "examples": ["合思", "用友好会计"] },
+    { "id": "vertical", "label": "垂直SaaS/定制", "examples": ["智序签单"] },
+    { "id": "doc", "label": "文档/知识库", "examples": ["语雀", "Notion"] }
+  ]
+}

@@ -4,7 +4,8 @@ export type PlatformId =
   | "toutiao"
   | "douyin"
   | "x"
-  | "linkedin";
+  | "linkedin"
+  | "facebook";
 
 export interface BrandProfile {
   name: string;

@@ -9,3 +9,4 @@ dist/
 credentials/
 screenshots/raw/
 vendor/mp-data-console/
+project-matrix.config.json

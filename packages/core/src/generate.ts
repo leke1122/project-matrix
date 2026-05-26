@@ -5,7 +5,7 @@ import type { CampaignBrief, GeneratedContent, PlatformId } from "./types.js";
 import type { MatrixConfig } from "./config.js";
 import { resolveEnglishGenerator } from "./generate-en.js";
 import { isOverviewSellingPoint } from "./overview.js";
-import { tryGenerateDraftsWithResearch } from "./generate-draft-llm.js";
+import { tryGenerateDraftsWithResearch, normalizeDraftBody } from "./generate-draft-llm.js";
 import { deepScanProject } from "./deep-scan.js";
 import {
   buildScreenshotGuideTemplate,
@@ -294,6 +294,7 @@ const generators: Record<
   douyin: undefined,
   x: undefined,
   linkedin: undefined,
+  facebook: undefined,
 };
 
 function resolveGenerator(
@@ -310,7 +311,7 @@ function resolveGenerator(
   if (platform === "toutiao") {
     return overview ? toutiaoOverviewTemplate : toutiaoTemplate;
   }
-  if (platform === "x" || platform === "linkedin") {
+  if (platform === "x" || platform === "linkedin" || platform === "facebook") {
     return resolveEnglishGenerator(platform, brief);
   }
   return generators[platform];
@@ -419,9 +420,10 @@ export async function generateCampaignArtifacts(
     const { titleBlueprint: _tb, ...rest } = c as GeneratedContent & {
       titleBlueprint?: unknown;
     };
+    const bodyText = normalizeDraftBody(rest.body);
     await writeFile(
       path.join(dir, `${rest.platform}.md`),
-      `# ${rest.title}\n\n${rest.body}\n`,
+      `# ${rest.title}\n\n${bodyText}\n`,
       "utf-8"
     );
   }
@@ -432,10 +434,10 @@ export async function generateCampaignArtifacts(
       ``,
       `**卖点**: ${brief.sellingPoint.title}${brief.sellingPoint.kind === "overview" ? "（全功能概览）" : ""}`,
       ``,
-      ...contents.map(
-        (c) =>
-          `## ${c.platform}\n\n**标题**: ${c.title}\n\n${c.body.slice(0, 400)}...\n`
-      ),
+      ...contents.map((c) => {
+        const bodyText = normalizeDraftBody(c.body);
+        return `## ${c.platform}\n\n**标题**: ${c.title}\n\n${bodyText.slice(0, 400)}...\n`;
+      }),
       screenshotMarkdown
         ? [
             ``,
@@ -448,8 +450,8 @@ export async function generateCampaignArtifacts(
         : "",
       ``,
       `> 半自动模式：确认后执行 \`matrix publish --campaign ${brief.campaignId}\`；头条请复制 toutiao.md 到主号后台发布。`,
-      brief.platforms.some((p) => p === "x" || p === "linkedin")
-        ? `> 英文草稿（x.md / linkedin.md）：请手动复制到 X / LinkedIn 主号发布；发布前请脱敏客户名与金额。`
+      brief.platforms.some((p) => p === "x" || p === "linkedin" || p === "facebook")
+        ? `> 海外平台草稿（x.md / linkedin.md / facebook.md）：请手动复制发布；发布前请脱敏。`
         : "",
       draftGenerationNote
         ? `> ${draftGenerationNote}`

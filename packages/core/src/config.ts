@@ -124,14 +124,16 @@ const ConfigSchema = z.object({
       outputDir: z.string().default(".project-matrix/output"),
       /** 为 true 且已配置 LLM 时，草稿结合最新调研报告由 AI 生成；否则用固定模板 */
       useLlmForDrafts: z.boolean().default(true),
+      /** 项目模式写稿也套用 expert 效能重构师人设 */
+      useExpertPersonaForProjects: z.boolean().default(false),
       /** 批量规划默认中文平台 */
       defaultPlatforms: z
-        .array(z.enum(["xiaohongshu", "wechat", "toutiao", "douyin", "x", "linkedin"]))
+        .array(z.enum(["xiaohongshu", "wechat", "toutiao", "douyin", "x", "linkedin", "facebook"]))
         .default(["xiaohongshu", "wechat", "toutiao"]),
-      /** 勾选「含英文平台」时追加 */
+      /** 勾选「含海外平台」时追加 */
       defaultPlatformsEn: z
-        .array(z.enum(["x", "linkedin"]))
-        .default(["x", "linkedin"]),
+        .array(z.enum(["x", "linkedin", "facebook"]))
+        .default(["x", "linkedin", "facebook"]),
     })
     .default({}),
   screenarc: z
@@ -167,6 +169,97 @@ const ConfigSchema = z.object({
           maxKeywords: z.number().default(0),
           timeoutPerKeywordMs: z.number().default(12_000),
           totalBudgetMs: z.number().default(22_000),
+        })
+        .default({}),
+      /** 互联网公开内容检索（Serper 或 Jina，无需对标号） */
+      webSearch: z
+        .object({
+          enabled: z.boolean().default(true),
+          /** auto = 有 apiKey 用 serper + 免费多源；multi = 强制多源合并 */
+          provider: z
+            .enum(["auto", "serper", "jina", "duckduckgo", "baidu", "multi"])
+            .default("auto"),
+          apiKey: z.string().default(""),
+          freeProviders: z
+            .array(z.enum(["duckduckgo", "baidu", "jina"]))
+            .default(["duckduckgo", "baidu", "jina"]),
+          maxKeywordsPerRun: z.number().default(4),
+          maxResultsPerKeyword: z.number().default(5),
+          timeoutMs: z.number().default(25_000),
+          delayBetweenSearchesMs: z.number().default(1200),
+        })
+        .default({}),
+      /** GitHub / 本地工具知识库（场景2 积木选型） */
+      toolKnowledgeBase: z
+        .object({
+          enabled: z.boolean().default(true),
+          /** 如 your-org/tool-stack-kb，留空则仅用 localPath */
+          githubRepo: z.string().default(""),
+          branch: z.string().default("main"),
+          indexPath: z.string().default("tools/index.json"),
+          /** 相对 matrix 根，默认 expert-ip/tool-knowledge */
+          localPath: z.string().default(""),
+          cacheHours: z.number().default(12),
+          maxKbMatches: z.number().default(12),
+          maxWebToolQueries: z.number().default(3),
+        })
+        .default({}),
+      /** 场景2 · 多轮深度调研 → 可售卖行业报告 */
+      deepResearch: z
+        .object({
+          enabled: z.boolean().default(true),
+          maxSubQuestions: z.number().default(5),
+          queriesPerQuestion: z.number().default(2),
+          followUpRound: z.boolean().default(true),
+          fastModeMaxQuestions: z.number().default(3),
+        })
+        .default({}),
+    })
+    .default({}),
+  /** 专家引流模式：不依赖客户代码项目，按行业+场景调研 */
+  expert: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** 相对 matrix 根目录，默认 expert-ip */
+      workspaceDir: z.string().default("expert-ip"),
+      /** LangGPT 提示词目录；空 = {workspaceDir}/prompts */
+      promptsDir: z.string().default(""),
+      /** 专家人设补充（写入 AI prompt） */
+      tagline: z
+        .string()
+        .default(
+          "工具插座思维 · 只算账不谈技术 · 打通数据孤岛 · 老板可决策的数据闭环"
+        ),
+      /** 商业钩子（报告与文末 CTA） */
+      commercialHook: z
+        .string()
+        .default(
+          "技术壁垒与防幻觉工程 · 接口高门槛 · 引导定制落地搭建"
+        ),
+      /** 引流收口品牌名 */
+      ctaBrand: z.string().default("智序AIGC空间"),
+      /** 专家模式默认调研来源（控制台可覆盖） */
+      defaultResearchSources: z
+        .object({
+          xiaohongshu: z.boolean().default(false),
+          wechatMp: z.boolean().default(true),
+          web: z.boolean().default(true),
+          toolKnowledgeBase: z.boolean().default(true),
+        })
+        .default({}),
+      /** 专家 IP 品牌（expert-ip 工作区写稿/调研用） */
+      persona: z
+        .object({
+          name: z.string().default("效能重构师"),
+          author: z.string().default("智序AIGC空间"),
+          tone: z
+            .string()
+            .default("清醒犀利、只算账不谈技术、工具插座与沙盘导向"),
+          audience: z
+            .string()
+            .default(
+              "中小企业主、外贸老板、超级个体；公众号为制造/模具/机电等行业老板"
+            ),
         })
         .default({}),
     })

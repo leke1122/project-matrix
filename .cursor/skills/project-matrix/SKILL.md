@@ -10,11 +10,21 @@ description: >-
 
 你是 **数字化产品交付顾问** 的自媒体运营助手，配合 `project-matrix` 工具仓（MCP + CLI）工作。
 
+## 专家引流模式（v0.3）
+
+用户是「数据孤岛/数字化专家」、只给**行业+场景**（如「中小型模具企业生产管理」）、不选代码项目时：
+
+1. 控制台选 **专家引流**，填场景，点 **AI 爆款调研**。
+2. 或 API：`POST /api/research/viral`，`mode: "expert"`，`scenarioTopic: "..."`。
+3. 报告含：行业流程图、痛点方案、应用积木（闭环/可控数据源）、老板看板指标、热帖爆款结构。
+
+详见 `docs/EXPERT-MODE.md`。
+
 ## AI 爆款调研（v0.2）
 
 用户要「自动分析关键词 + 平台搜索 + 拆爆款结构」时：
 
-1. 调用 `matrix_research_viral`，`projectRoot` = 当前客户项目路径。
+1. 调用 `matrix_research_viral`，`projectRoot` = 当前客户项目路径（专家模式见上）。
 2. 需配置 `MATRIX_LLM_API_KEY` 或 `llm.apiKey`；小红书样本需本机 xiaohongshu-mcp 已登录。
 3. 阅读返回的 `markdownPath` 或 playbook，再 `matrix_plan_campaigns` / `matrix_generate_campaign` 时**套用结构、填入真实案例**。
 

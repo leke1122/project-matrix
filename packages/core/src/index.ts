@@ -29,6 +29,13 @@ export * from "./llm.js";
 export * from "./llm-providers.js";
 export * from "./llm-test.js";
 export * from "./research.js";
+export * from "./expert-scenario.js";
+export * from "./expert-persona.js";
+export * from "./deep-research.js";
+export * from "./industry-report.js";
+export * from "./content-media-pack.js";
+export * from "./tool-knowledge-base.js";
+export * from "./generate-intl-draft-llm.js";
 export * from "./deep-scan.js";
 export * from "./keyword-strategy.js";
 export {
@@ -43,4 +50,14 @@ export {
   getMpDataConsoleStatus,
   searchMpAccountsViaConsole,
 } from "./adapters/mp-data-console.js";
+export {
+  fetchWebResearchSamples,
+  probeWebSearch,
+  resolveResearchSources,
+  getWebSearchConfig,
+} from "./adapters/web-research.js";
+export {
+  buildExpertImageGuideTemplate,
+  enhanceExpertImageGuideWithLlm,
+} from "./expert-image-guide.js";
 export type { MpDataConsoleStatus } from "./adapters/mp-data-console.js";

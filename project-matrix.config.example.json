@@ -68,7 +68,34 @@
     "apiKey": "",
     "model": "deepseek-chat"
   },
+  "expert": {
+    "enabled": true,
+    "workspaceDir": "expert-ip",
+    "tagline": "数据孤岛一体化 · 低成本数字化 · 老板可决策的数据闭环"
+  },
   "research": {
+    "webSearch": {
+      "enabled": true,
+      "provider": "multi",
+      "apiKey": "",
+      "freeProviders": ["duckduckgo", "baidu", "jina"],
+      "maxKeywordsPerRun": 4,
+      "maxResultsPerKeyword": 6
+    },
+    "toolKnowledgeBase": {
+      "enabled": true,
+      "githubRepo": "leke1122/project-matrix",
+      "branch": "main",
+      "indexPath": "expert-ip/tool-knowledge/tools/index.json",
+      "localPath": "expert-ip/tool-knowledge",
+      "cacheHours": 12
+    },
+    "deepResearch": {
+      "enabled": true,
+      "maxSubQuestions": 5,
+      "queriesPerQuestion": 2,
+      "fastModeMaxQuestions": 3
+    },
     "maxKeywords": 5,
     "maxNotesPerKeyword": 12,
     "maxNoteDetailFetches": 4,

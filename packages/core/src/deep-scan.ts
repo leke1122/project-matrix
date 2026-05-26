@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { sanitizeCapabilityHints } from "./business-language.js";
 
 export interface ProjectBrief {
   rootPath: string;
@@ -204,7 +205,7 @@ export async function deepScanProject(rootPath: string): Promise<ProjectBrief> {
     readmeFull,
     docSnippets,
     packageInfo,
-    capabilityHints,
+    capabilityHints: sanitizeCapabilityHints(capabilityHints),
     structureHints,
   };
 }

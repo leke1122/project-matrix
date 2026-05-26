@@ -32,6 +32,7 @@ import {
   fetchXhsLoginQrcode,
   clearXhsMcpCookies,
   getMpDataConsoleStatus,
+  probeWebSearch,
   resolveMpDataConsoleApiUrl,
   getMpDataConsoleResearchMode,
 } from "@project-matrix/core";
@@ -317,8 +318,16 @@ app.post("/api/research/viral", async (req, res) => {
   req.setTimeout(RESEARCH_HTTP_TIMEOUT_MS);
   res.setTimeout(RESEARCH_HTTP_TIMEOUT_MS);
   try {
-    const projectRoot = String(req.body?.projectRoot ?? "");
-    if (!projectRoot) {
+    const mode = req.body?.mode === "expert" ? "expert" : "project";
+    const scenarioTopic = String(req.body?.scenarioTopic ?? "").trim();
+    let projectRoot = String(req.body?.projectRoot ?? "").trim();
+    if (mode === "expert") {
+      if (!scenarioTopic) {
+        res.status(400).json({ error: "专家模式请填写行业/场景，如：中小型模具企业生产管理" });
+        return;
+      }
+      if (!projectRoot) projectRoot = MATRIX_ROOT;
+    } else if (!projectRoot) {
       res.status(400).json({ error: "projectRoot required" });
       return;
     }
@@ -326,8 +335,25 @@ app.post("/api/research/viral", async (req, res) => {
     const useXhsMcp = parseRequestBool(req.body?.useXhsMcp);
     const useMpDataConsole =
       req.body?.useMpDataConsole === undefined
-        ? getMpDataConsoleResearchMode(config).enabled
+        ? mode === "expert"
+          ? config.expert?.defaultResearchSources?.wechatMp !== false
+          : getMpDataConsoleResearchMode(config).enabled
         : parseRequestBool(req.body?.useMpDataConsole);
+    const useWebSearch =
+      req.body?.useWebSearch === undefined
+        ? mode === "expert"
+          ? config.expert?.defaultResearchSources?.web !== false
+          : false
+        : parseRequestBool(req.body?.useWebSearch);
+    const researchSources =
+      req.body?.researchSources && typeof req.body.researchSources === "object"
+        ? {
+            xiaohongshu: parseRequestBool(req.body.researchSources.xiaohongshu),
+            wechatMp: parseRequestBool(req.body.researchSources.wechatMp),
+            web: parseRequestBool(req.body.researchSources.web),
+            toolKnowledgeBase: parseRequestBool(req.body.researchSources.toolKnowledgeBase),
+          }
+        : undefined;
     const fastRaw = req.body?.fastMode;
     const fastMode =
       fastRaw === false || fastRaw === "false"
@@ -342,17 +368,23 @@ app.post("/api/research/viral", async (req, res) => {
       maxKeywords: Number(req.body?.maxKeywords) || config.research?.maxKeywords,
       useXhsMcp,
       useMpDataConsole,
+      useWebSearch,
+      researchSources,
       fastMode,
+      mode,
+      scenarioTopic: mode === "expert" ? scenarioTopic : undefined,
       manualSampleUrls: Array.isArray(req.body?.manualSampleUrls)
         ? (req.body.manualSampleUrls as string[])
         : undefined,
     });
     const markdown = await readFile(result.markdownPath, "utf-8");
     res.json({
-      projectRoot: path.resolve(projectRoot),
+      projectRoot: result.report.projectRoot,
       projectName: result.report.projectName,
       markdownPath: result.markdownPath,
       reportPath: result.reportPath,
+      industryReportPath: result.industryReportPath,
+      mediaPackPath: result.mediaPackPath,
       markdown,
       keywords: result.report.keywords,
       playbook: result.report.playbook,
@@ -360,10 +392,18 @@ app.post("/api/research/viral", async (req, res) => {
       xhsMcpEnabled: result.report.xhsMcpEnabled,
       mpDataConsoleRequested: result.report.mpDataConsoleRequested,
       mpDataConsoleEnabled: result.report.mpDataConsoleEnabled,
+      webSearchRequested: result.report.webSearchRequested,
+      researchSourcesUsed: result.report.researchSourcesUsed,
       generatedAt: result.report.generatedAt,
       topicValidation: result.report.topicValidation,
       sampleSourceSummary: result.report.sampleSourceSummary,
       manualSampleCount: result.report.manualSampleCount,
+      researchMode: result.report.researchMode,
+      scenarioTopic: result.report.scenarioTopic,
+      expertSolution: result.report.expertSolution,
+      industryReport: result.report.industryReport,
+      mediaPack: result.report.mediaPack,
+      toolEvaluation: result.report.toolEvaluation,
     });
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
@@ -442,6 +482,26 @@ app.get("/api/mp-data-console/status", async (_req, res) => {
     });
   } catch (e) {
     res.status(500).json({ error: messageOf(e) });
+  }
+});
+
+app.get("/api/research/web-search/status", async (_req, res) => {
+  try {
+    const config = await loadConfig(MATRIX_ROOT);
+    const probe = await probeWebSearch(config);
+    const cfg = config.research?.webSearch;
+    res.json({
+      ...probe,
+      enabled: cfg?.enabled !== false,
+      provider: cfg?.provider ?? "auto",
+      hasSerperKey: !!(cfg?.apiKey?.trim()),
+    });
+  } catch (e) {
+    res.status(500).json({
+      available: false,
+      provider: "unknown",
+      message: messageOf(e),
+    });
   }
 });
 

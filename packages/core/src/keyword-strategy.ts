@@ -3,6 +3,7 @@ import { chatJson } from "./llm.js";
 import type { ProjectBrief } from "./deep-scan.js";
 import type { SellingPoint } from "./types.js";
 import type { PlatformKeyword } from "./research-keywords.js";
+import { sanitizeProductUnderstanding } from "./business-language.js";
 
 export interface ProductUnderstanding {
   oneLinePitch: string;
@@ -120,14 +121,10 @@ export function buildFallbackProductUnderstanding(input: {
       pains.length > 0
         ? pains
         : ["手工对账效率低", "多表数据不一致", "缺少可复用插件能力"],
-    useScenarios: brief.capabilityHints.slice(0, 5).length
-      ? brief.capabilityHints.slice(0, 5)
-      : ["销售对账", "财务核销", "多维表协同"],
+    useScenarios: ["销售订单与收款对账", "采购订单与付款对账", "导出给财务复核"],
     coreCapabilities:
-      caps.length > 0 ? caps : brief.capabilityHints.slice(0, 6),
-    domainTags: brief.capabilityHints.slice(0, 6).length
-      ? brief.capabilityHints.slice(0, 6)
-      : ["飞书", "多维表", "对账", "插件"],
+      caps.length > 0 ? caps : ["双模式对账", "字段映射", "日期区间", "结果导出"],
+    domainTags: ["飞书", "多维表", "对账", "插件"],
     contentAngle: `用真实项目 ${brief.name} 讲清能力边界、适用场景与交付价值`,
     forbiddenTopics: ["无关第三方产品"],
   };
@@ -192,8 +189,10 @@ export async function analyzeProductUnderstanding(input: {
   const compact = input.compact === true;
   const raw = await chatJson<Record<string, unknown>>({
     llm: input.llm,
-    system: `你是 B2B/SaaS 产品分析师。根据项目文件夹材料，输出完整产品理解 JSON。
-材料可能不完整，请合理推断，但不得编造与材料明显矛盾的功能。
+    system: `你是 B2B/SaaS 产品分析师，面向「业务负责人/财务」写自媒体选题，不是写给开发者。
+根据项目材料输出产品理解 JSON。禁止在任意字段出现：API 路径、路由名、Docker、环境变量、npm、代码目录、GET/POST、技术栈列表。
+corePainPoints / useScenarios / coreCapabilities 必须用业务语言（对账、字段映射、导出 Excel、试用次数等）。
+材料可能不完整，可合理推断，但不得编造与材料明显矛盾的功能。
 只输出 JSON。`,
     user: JSON.stringify({
       task: "全面理解当前项目是做什么的、卖给谁、解决什么痛点",
@@ -224,12 +223,14 @@ export async function analyzeProductUnderstanding(input: {
   });
   const parsed = parseProductUnderstanding(raw);
   if (isProductUnderstandingEmpty(parsed)) {
-    return buildFallbackProductUnderstanding({
-      brief: input.brief,
-      sellingPoints: input.sellingPoints,
-    });
+    return sanitizeProductUnderstanding(
+      buildFallbackProductUnderstanding({
+        brief: input.brief,
+        sellingPoints: input.sellingPoints,
+      })
+    );
   }
-  return parsed;
+  return sanitizeProductUnderstanding(parsed);
 }
 
 /** 阶段 2：基于产品理解，扩展高流量搜索词（含文档里没有的用户搜索表达） */

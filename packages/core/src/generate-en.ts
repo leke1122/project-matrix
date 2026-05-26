@@ -226,8 +226,36 @@ Comment **OVERVIEW** if you want a prioritized demo sequence for your industry a
   };
 }
 
+export function facebookTemplate(brief: CampaignBrief): GeneratedContent {
+  const brand = resolveBrandEn(brief);
+  const projectName = projectLabel(brief);
+  const { sellingPoint } = brief;
+  const hook = sellingPoint.title.slice(0, 80);
+
+  const body = [
+    `Still running "${hook}" on spreadsheets and group chats?`,
+    ``,
+    `${sellingPoint.summary.slice(0, 400)}`,
+    ``,
+    `We help ${brand.audience.split(",")[0]?.trim() || "SMB teams"} plug lightweight tools together — Feishu Bitable, n8n, RPA — without a six-figure ERP project.`,
+    ``,
+    `Comment "STACK" for the tool blueprint (redacted case study from ${projectName}).`,
+    ``,
+    `#SmallBusiness #Operations #DigitalTransformation`,
+  ].join("\n");
+
+  return {
+    platform: "facebook",
+    title: `${hook} — tool-socket playbook`.slice(0, 100),
+    body,
+    tags: ["SmallBusiness", "Operations", "DigitalTransformation"],
+    imagePaths: [],
+    status: "draft",
+  };
+}
+
 export function resolveEnglishGenerator(
-  platform: "x" | "linkedin",
+  platform: "x" | "linkedin" | "facebook",
   brief: CampaignBrief
 ): ((b: CampaignBrief) => GeneratedContent) | undefined {
   const overview = isOverviewSellingPoint(brief.sellingPoint);
@@ -236,6 +264,9 @@ export function resolveEnglishGenerator(
   }
   if (platform === "linkedin") {
     return overview ? linkedinOverviewTemplate : linkedinTemplate;
+  }
+  if (platform === "facebook") {
+    return facebookTemplate;
   }
   return undefined;
 }

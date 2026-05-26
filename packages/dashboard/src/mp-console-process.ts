@@ -57,6 +57,7 @@ function spawnDetached(
       detached: true,
       stdio: "ignore",
       windowsHide: true,
+      shell: process.platform === "win32",
       env: { ...process.env },
     });
     child.unref();
@@ -219,6 +220,26 @@ export async function startMpDataConsoleStack(
   };
 }
 
+/** mp-data-console 推荐 Python 3.11–3.12；3.14 等新版缺少 lxml 预编译包，会触发 C++ 编译失败 */
+function resolveMpConsolePythonCmd(): { cmd: string; args: string[]; label: string } {
+  if (process.platform === "win32") {
+    for (const ver of ["3.12", "3.11"]) {
+      const probe = spawnSync("py", [`-${ver}`, "--version"], {
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      if (probe.status === 0) {
+        return { cmd: "py", args: [`-${ver}`], label: `py -${ver}` };
+      }
+    }
+  }
+  return {
+    cmd: process.platform === "win32" ? "python" : "python3",
+    args: [],
+    label: process.platform === "win32" ? "python" : "python3",
+  };
+}
+
 /** 检测 git / python / node 并尝试 clone + 安装（Windows 友好） */
 export function runMpConsoleSetup(matrixRoot: string): {
   ok: boolean;
@@ -265,8 +286,15 @@ export function runMpConsoleSetup(matrixRoot: string): {
   }
 
   log.push("python -m venv .venv");
-  if (!run("python", ["-m", "venv", ".venv"], installDir)) {
-    return { ok: false, message: "创建 venv 失败", log };
+  const pyLauncher = resolveMpConsolePythonCmd();
+  log.push(`使用 ${pyLauncher.label} 创建虚拟环境`);
+  if (!run(pyLauncher.cmd, [...pyLauncher.args, "-m", "venv", ".venv"], installDir)) {
+    return {
+      ok: false,
+      message:
+        "创建 venv 失败。Windows 请安装 Python 3.12（py -3.12），mp-data-console 暂不支持 Python 3.14。",
+      log,
+    };
   }
 
   const py = path.join(installDir, ".venv", "Scripts", "python.exe");
@@ -275,7 +303,15 @@ export function runMpConsoleSetup(matrixRoot: string): {
 
   log.push("pip install -r requirements.txt");
   if (!run(python, ["-m", "pip", "install", "-r", "requirements.txt"], installDir)) {
-    return { ok: false, message: "pip install 失败", log };
+    const tail = log.at(-1) ?? "";
+    const needsBuildTools = /Visual C\+\+|failed building wheel for lxml/i.test(tail);
+    return {
+      ok: false,
+      message: needsBuildTools
+        ? "pip install 失败：当前 Python 版本过新（如 3.14），lxml 无预编译包。请用 py -3.12 重建 venv，或安装 Microsoft C++ Build Tools。"
+        : "pip install 失败，请查看 log 末尾错误信息",
+      log,
+    };
   }
 
   log.push("npm install (web)");

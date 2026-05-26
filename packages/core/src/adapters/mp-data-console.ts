@@ -107,11 +107,18 @@ export async function getMpDataConsoleStatus(
           : "打开 mp-data-console 前端扫码登录，搜索并抓取 1～2 个对标公众号（含正文）。",
     };
   } catch (e) {
+    const raw = e instanceof Error ? e.message : String(e);
+    const refused =
+      /fetch failed|ECONNREFUSED|connection refused|无法连接|connect/i.test(raw);
     return {
       online: false,
       apiBaseUrl: base,
-      message: e instanceof Error ? e.message : String(e),
-      hint: "确认 mp-data-console 后端已启动：http://127.0.0.1:18011/docs",
+      message: refused
+        ? `后端未启动（${base}），请点击「启动服务」或重启 Matrix 控制台`
+        : raw,
+      hint: refused
+        ? "安装完成后需启动后端；若已点启动仍失败，请在终端执行 npm run dev 重启控制台"
+        : "确认 mp-data-console 后端已启动：http://127.0.0.1:18011/docs",
     };
   }
 }

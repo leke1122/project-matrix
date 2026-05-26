@@ -255,7 +255,21 @@ export async function fetchManualResearchSamples(input: {
     try {
       if (parsed.platform === "xiaohongshu") {
         if (input.mcpOnline && input.mcpUrl && parsed.noteId) {
-          notes.push(await fetchXhsViaMcp(input.mcpUrl, parsed.noteId, parsed.url));
+          const note = await fetchXhsViaMcp(
+            input.mcpUrl,
+            parsed.noteId,
+            parsed.url
+          );
+          notes.push(note);
+          if (
+            !note.desc?.trim() ||
+            note.title === "小红书笔记" ||
+            (note.likes === 0 && note.collects === 0 && !note.author)
+          ) {
+            warnings.push(
+              `小红书 ${parsed.noteId}：MCP 未返回标题/正文/互动数据（可能超时或未登录）。请在 App 打开该链接核对，或重启 MCP 后重试。`
+            );
+          }
         } else {
           notes.push(await fetchXhsViaHtml(parsed.url, parsed.noteId));
           if (!input.mcpOnline) {

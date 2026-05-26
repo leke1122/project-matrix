@@ -2,6 +2,7 @@ import path from "node:path";
 import type { CampaignBrief, PlatformId, SellingPoint } from "./types.js";
 import type { MatrixConfig } from "./config.js";
 import { resolveBrandForProject } from "./config.js";
+import { isExpertProjectRoot, resolveExpertBrand } from "./expert-persona.js";
 import { generateCampaignArtifacts } from "./generate.js";
 import { loadCampaigns, saveCampaigns } from "./queue.js";
 import { scanProject } from "./scan.js";
@@ -19,7 +20,9 @@ export function createCampaignBrief(input: {
     projectRoot: input.projectRoot,
     sellingPoint: input.sellingPoint,
     platforms: input.platforms,
-    brand: resolveBrandForProject(input.config, input.projectRoot),
+    brand: isExpertProjectRoot(input.projectRoot, input.config)
+      ? resolveExpertBrand(input.config)
+      : resolveBrandForProject(input.config, input.projectRoot),
     brandEn: input.config.brandEn,
     assetHints: {
       screenshotUrls: input.config.assets.screenshotUrls,

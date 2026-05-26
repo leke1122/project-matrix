@@ -8,7 +8,17 @@ import {
   loadLatestViralResearch,
   pickTopResearchNotes,
 } from "./load-viral-research.js";
+import {
+  generateIntlDraftWithResearchLlm,
+  isIntlSocialPlatform,
+} from "./generate-intl-draft-llm.js";
 import { synthesizeViralTitle, type ViralTitleBlueprint } from "./viral-title.js";
+import {
+  buildExpertLlmSystemPrefix,
+  EXPERT_XHS_TITLE_FORMULA,
+  findMatrixRootFromPath,
+  isExpertProjectRoot,
+} from "./expert-persona.js";
 
 const PLATFORM_GUIDE: Record<
   Exclude<PlatformId, "douyin">,
@@ -38,6 +48,12 @@ const PLATFORM_GUIDE: Record<
     maxTitle: 120,
     maxBody: 3000,
     style: "English B2B case study",
+  },
+  facebook: {
+    name: "Facebook",
+    maxTitle: 100,
+    maxBody: 5000,
+    style: "English business page post",
   },
 };
 
@@ -92,6 +108,39 @@ function buildResearchContext(report: ViralStructureReport): string {
   return lines.filter(Boolean).join("\n");
 }
 
+/** LLM 有时把 body 返回为 section 对象数组，需转成 Markdown 字符串 */
+export function normalizeDraftBody(raw: unknown): string {
+  if (raw == null) return "";
+  if (typeof raw === "string") return raw.trim();
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => {
+        if (typeof item === "string") return item.trim();
+        if (item && typeof item === "object") {
+          const o = item as Record<string, unknown>;
+          const heading = String(o.section ?? o.heading ?? o.title ?? "").trim();
+          const text = String(o.content ?? o.text ?? o.body ?? "").trim();
+          if (heading && text) return `### ${heading}\n\n${text}`;
+          if (text) return text;
+          if (heading) return `### ${heading}`;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n\n")
+      .trim();
+  }
+  if (typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    if (typeof o.markdown === "string") return o.markdown.trim();
+    if (typeof o.text === "string") return o.text.trim();
+    if (typeof o.content === "string") return o.content.trim();
+    if (Array.isArray(o.sections)) return normalizeDraftBody(o.sections);
+  }
+  const s = String(raw).trim();
+  return s === "[object Object]" ? "" : s;
+}
+
 export async function generateDraftWithResearchLlm(input: {
   brief: CampaignBrief;
   platform: PlatformId;
@@ -99,8 +148,14 @@ export async function generateDraftWithResearchLlm(input: {
   research: ViralStructureReport;
 }): Promise<(GeneratedContent & { titleBlueprint?: ViralTitleBlueprint }) | null> {
   if (input.platform === "douyin") return null;
-  /** 英文平台仍用专用模板；调研驱动中文稿见 xiaohongshu/wechat/toutiao */
-  if (input.platform === "x" || input.platform === "linkedin") return null;
+  if (isIntlSocialPlatform(input.platform)) {
+    return generateIntlDraftWithResearchLlm({
+      brief: input.brief,
+      platform: input.platform,
+      config: input.config,
+      research: input.research,
+    });
+  }
 
   const llm = resolveLlmConfig(input.config);
   if (!llm.enabled || !llm.apiKey) return null;
@@ -110,6 +165,19 @@ export async function generateDraftWithResearchLlm(input: {
   const overview = isOverviewSellingPoint(brief.sellingPoint);
   const projectName = brief.projectName ?? "本项目";
   const postType = overview ? "全功能概览（一篇讲完）" : `单点卖点：${brief.sellingPoint.title}`;
+
+  const isExpert = isExpertProjectRoot(brief.projectRoot, input.config);
+  const useExpertVoice =
+    isExpert || input.config.workflow?.useExpertPersonaForProjects === true;
+  const matrixRoot = findMatrixRootFromPath(brief.projectRoot);
+  const expertPersona =
+    useExpertVoice && (input.platform === "xiaohongshu" || input.platform === "wechat")
+      ? await buildExpertLlmSystemPrefix({
+          matrixRoot,
+          config: input.config,
+          platform: input.platform,
+        })
+      : "";
 
   let titleBlueprint: ViralTitleBlueprint | undefined;
   if (input.platform === "xiaohongshu") {
@@ -123,18 +191,63 @@ export async function generateDraftWithResearchLlm(input: {
         maxChars: guide.maxTitle,
         brandAudience: brief.brand.audience,
         productOneLine: input.research.productUnderstanding?.oneLinePitch,
+        expertMode: isExpert,
       })) ?? undefined;
   }
 
-  const raw = await chatJson<Record<string, unknown>>({
-    llm,
-    system: `你是 B2B 数字化产品内容顾问，为「${guide.name}」写发布草稿正文与标签。
+  const expertXhsSections = [
+    "【痛点共情】对号入座",
+    "【无情算账】人力/时间/薪酬黑洞（框架数字）",
+    "【降维解药】工具插座方案（飞书多维表/n8n/影刀/智序签单等）",
+    "【视觉引导】Mermaid 沙盘 + 红绿灯指标",
+    "【评论区钩子】扣1或私信领工具链清单",
+    "文末 5～8 个可搜索话题标签",
+  ];
+  const expertWechatSections = [
+    "【乱象引子】行业/工序痛点",
+    "【数据精算】隐性薪酬/时间损耗账",
+    "【积木工具链】数据来源与闭环说明",
+    "【Mermaid 流程图】flowchart TD 代码块",
+    "【商业收拢】自行搭建风险 + 智序AIGC空间定制落地 CTA",
+  ];
+  const defaultSections = [
+    "【适合谁】",
+    "【痛点/场景】",
+    "【能解决什么】业务结果",
+    "【怎么用/演示】",
+    "【互动引流】评论关键词领资料",
+    "文末 5～8 个话题标签",
+  ];
+
+  const systemBase = isExpert
+    ? `${expertPersona}
+
+---
+
+你是「${brief.brand.name}」内容主笔，为「${guide.name}」写发布草稿。
+必须严格遵循上方 LangGPT 人设与平台规范；不得抄袭对标原文。
+${titleBlueprint ? `已定标题（勿改）：${titleBlueprint.chosen}` : ""}
+输出 JSON：{ "title": string, "body": string, "tags": string[] }
+body 必须是单个 Markdown 字符串，禁止用对象或数组分段返回。`
+    : `你是 B2B 数字化产品内容顾问，为「${guide.name}」写发布草稿正文与标签。
 读者是业务负责人、财务、运营——不是程序员。
 严禁出现：API 路径、Docker、npm、环境变量、路由表、技术栈、代码仓库结构、GET/POST。
 只写：痛点、场景、能带来的业务结果、怎么用、演示/领取方式。
 必须结合「爆款调研报告」的正文结构（钩子→模块→引流），不得抄袭对标标题/正文原文。
 ${titleBlueprint ? `已定标题（勿改）：${titleBlueprint.chosen}` : ""}
-输出 JSON：{ "title": string, "body": string, "tags": string[] }`,
+输出 JSON：{ "title": string, "body": string, "tags": string[] }
+body 必须是单个 Markdown 字符串（含小标题与段落），禁止用对象或数组分段返回。`;
+
+  const requiredSections =
+    isExpert && input.platform === "xiaohongshu"
+      ? expertXhsSections
+      : isExpert && input.platform === "wechat"
+        ? expertWechatSections
+        : defaultSections;
+
+  const raw = await chatJson<Record<string, unknown>>({
+    llm,
+    system: systemBase,
     user: JSON.stringify({
       platform: guide.name,
       style: guide.style,
@@ -171,15 +284,22 @@ ${titleBlueprint ? `已定标题（勿改）：${titleBlueprint.chosen}` : ""}
             .filter((t) => t && !t.startsWith("/") && !t.startsWith("GET "))
             .slice(0, 6),
       viralResearchReport: buildResearchContext(research),
-      requiredSections: [
-        "【适合谁】",
-        "【痛点/场景】",
-        "【能解决什么】业务结果",
-        "【怎么用/演示】",
-        "【互动引流】评论关键词领资料",
-        "文末 5～8 个话题标签",
-      ],
-      ctaKeyword: overview ? "对账" : brief.sellingPoint.title.slice(0, 6),
+      expertSolutionSummary: research.expertSolution?.summary?.slice(0, 600),
+      industryReportBrief: research.industryReport
+        ? [
+            research.industryReport.executiveSummary,
+            `急需：${research.industryReport.urgentProblems?.slice(0, 2).map((p) => p.problem).join("；")}`,
+            `工具：${research.industryReport.toolStack?.slice(0, 3).map((t) => t.appName).join("、")}`,
+          ].join("\n")
+        : undefined,
+      expertLeadMagnetCta: research.expertSolution?.leadMagnetCta,
+      requiredSections,
+      titleFormula: isExpert && input.platform === "xiaohongshu" ? EXPERT_XHS_TITLE_FORMULA : undefined,
+      ctaKeyword: isExpert
+        ? "清单"
+        : overview
+          ? "对账"
+          : brief.sellingPoint.title.slice(0, 6),
     }),
     temperature: 0.55,
   });
@@ -188,7 +308,7 @@ ${titleBlueprint ? `已定标题（勿改）：${titleBlueprint.chosen}` : ""}
   const title = String(
     titleBlueprint?.chosen ?? o.title ?? ""
   ).trim();
-  const body = String(o.body ?? "").trim();
+  const body = normalizeDraftBody(o.body);
   if (!title || !body) return null;
 
   const tags = Array.isArray(o.tags)

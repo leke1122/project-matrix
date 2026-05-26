@@ -35,8 +35,13 @@ import { enrichNotesWithRedbookViral } from "./adapters/redbook-viral.js";
 import { pickTopResearchNotes } from "./load-viral-research.js";
 import {
   buildScreenshotGuideTemplate,
+  enhanceScreenshotGuideWithLlm,
   type ScreenshotShot,
 } from "./screenshot-guide.js";
+import {
+  sanitizeProductUnderstanding,
+  sellingPointHasTechnicalEvidence,
+} from "./business-language.js";
 
 import { deepScanProject } from "./deep-scan.js";
 import {
@@ -54,6 +59,48 @@ import {
   filterOutProjectFolderNames,
   type PlatformKeyword,
 } from "./research-keywords.js";
+import {
+  buildExpertProjectBrief,
+  buildExpertSellingPoint,
+  buildExpertScenarioContext,
+  formatExpertSolutionMarkdown,
+  synthesizeExpertSolution,
+  type ExpertSolutionPlan,
+} from "./expert-scenario.js";
+import {
+  buildExpertLlmSystemPrefix,
+  resolveExpertBrand,
+} from "./expert-persona.js";
+import {
+  fetchWebResearchSamples,
+  getWebSearchConfig,
+  resolveResearchSources,
+  webItemsToResearchNotes,
+} from "./adapters/web-research.js";
+import {
+  buildExpertImageGuideTemplate,
+  enhanceExpertImageGuideWithLlm,
+} from "./expert-image-guide.js";
+import {
+  executeDeepResearch,
+  getDeepResearchConfig,
+  type DeepResearchPlan,
+  type DeepResearchResult,
+} from "./deep-research.js";
+import {
+  type IndustryReport,
+  formatIndustryReportMarkdown,
+  formatIndustryReportBrief,
+} from "./industry-report.js";
+import {
+  generateContentMediaPack,
+  formatContentMediaPackMarkdown,
+  type ContentMediaPack,
+} from "./content-media-pack.js";
+import {
+  toolEvaluationToResearchNotes,
+  type ToolKnowledgeEvaluation,
+} from "./tool-knowledge-base.js";
 
 function filterExpandedFolderNames(
   keywords: ExpandedKeyword[],
@@ -246,11 +293,32 @@ export interface ViralStructureReport {
   mpDataConsoleRequested?: boolean;
   mpDataConsoleEnabled?: boolean;
   mpDataConsoleApiUrl?: string;
+  /** 互联网公开检索 */
+  webSearchRequested?: boolean;
+  webSearchEnabled?: boolean;
+  webSearchProvider?: string;
+  /** 本次启用的调研来源摘要 */
+  researchSourcesUsed?: string;
   /** 配图/截图指引（Markdown） */
   screenshotGuideMarkdown?: string;
   screenshotShots?: ScreenshotShot[];
   /** lucasygu/redbook CLI 爆款拆解（若已安装） */
   redbookViral?: import("./adapters/redbook-viral.js").RedbookViralEnrichment;
+  /** 调研模式：project=代码项目；expert=专家引流场景 */
+  researchMode?: "project" | "expert";
+  /** 专家引流场景主题 */
+  scenarioTopic?: string;
+  /** 场景2 · 工具知识库评估 */
+  toolEvaluation?: ToolKnowledgeEvaluation;
+  /** 专家一体化解决方案（流程/积木/指标/图表） */
+  expertSolution?: ExpertSolutionPlan;
+  /** 场景2 · 可售卖行业深度报告 */
+  industryReport?: IndustryReport;
+  industryReportMarkdown?: string;
+  deepResearchPlan?: DeepResearchPlan;
+  /** 配图 + 视频脚本媒体包 */
+  mediaPack?: ContentMediaPack;
+  mediaPackMarkdown?: string;
 }
 
 export async function runViralResearch(input: {
@@ -266,93 +334,176 @@ export async function runViralResearch(input: {
   manualSampleUrls?: string[];
   /** 为 true 时从 mp-data-console 本地库按关键词搜公众号对标文 */
   useMpDataConsole?: boolean;
-}): Promise<{ reportPath: string; markdownPath: string; report: ViralStructureReport }> {
+  /** 为 true 时按关键词检索互联网公开内容（Serper / Jina） */
+  useWebSearch?: boolean;
+  useToolKnowledgeBase?: boolean;
+  /** 显式指定样本来源（优先于上面三个布尔开关） */
+  researchSources?: {
+    xiaohongshu?: boolean;
+    wechatMp?: boolean;
+    web?: boolean;
+    toolKnowledgeBase?: boolean;
+  };
+  /** expert=按行业场景调研，不扫代码项目 */
+  mode?: "project" | "expert";
+  /** 专家模式主题，如「中小型模具企业生产管理」 */
+  scenarioTopic?: string;
+}): Promise<{
+  reportPath: string;
+  markdownPath: string;
+  industryReportPath?: string;
+  mediaPackPath?: string;
+  report: ViralStructureReport;
+}> {
   const runtime = resolveResearchRuntimeOptions(
     input.config,
     input.fastMode
   );
 
-  const projectRoot = path.resolve(input.projectRoot);
   const llm = resolveLlmConfig(input.config);
   if (!llm.enabled) {
     throw new Error("未配置大模型 API Key，请先在控制台保存 API 配置");
   }
 
-  const { meta, sellingPoints } = await scanProject(projectRoot);
-  const brief = await deepScanProject(projectRoot);
-  const maxKw = input.maxKeywords ?? 8;
-  const seedKeywords = extractSeedKeywords(meta, sellingPoints);
+  const isExpert =
+    input.mode === "expert" &&
+    !!input.scenarioTopic?.trim() &&
+    input.config.expert?.enabled !== false;
 
-  const understanding = await analyzeProductUnderstanding({
-    llm,
-    brief,
-    sellingPoints,
-    compact: runtime.fastMode,
+  const sources = resolveResearchSources({
+    config: input.config,
+    isExpert,
+    useXhsMcp: input.useXhsMcp,
+    useMpDataConsole: input.useMpDataConsole,
+    useWebSearch: input.useWebSearch,
+    useToolKnowledgeBase: input.useToolKnowledgeBase,
+    researchSources: input.researchSources,
   });
+  const useXhsMcp = sources.xiaohongshu;
+  const useMpDataConsole = sources.wechatMp;
+  const useWebSearch =
+    sources.web && getWebSearchConfig(input.config).enabled;
+  const useToolKnowledgeBase = sources.toolKnowledgeBase;
 
-  const expanded = await expandTrafficKeywords({
-    llm,
-    brief,
-    understanding,
-    sellingPoints,
-    compact: runtime.fastMode,
-  });
-
-  const filteredExpanded = filterKeywordsByUnderstanding(
-    expanded.keywords,
-    understanding,
-    brief
-  );
-
-  const seedExpanded: ExpandedKeyword[] = seedKeywords.map((k) => ({
-    ...k,
-    category: "documented" as const,
-    trafficHint: "中",
-  }));
-
-  const mergedExpanded: ExpandedKeyword[] = [];
-  const seen = new Set<string>();
-  for (const k of [...seedExpanded, ...filteredExpanded]) {
-    const key = k.term.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    mergedExpanded.push(k);
-    if (mergedExpanded.length >= (runtime.fastMode ? 12 : 20)) break;
-  }
-
-  const mergedExpandedClean = filterExpandedFolderNames(mergedExpanded, projectRoot);
-
-  const keywordResult = {
-    contentAngle:
-      expanded.contentAngle ||
-      understanding.contentAngle ||
-      understanding.oneLinePitch,
-    keywords: filterOutProjectFolderNames(
-      mergeKeywords(
-        seedKeywords,
-        expandedToPlatformKeywords(filteredExpanded),
-        20
-      ),
-      projectRoot
-    ),
-    expandedKeywords: mergedExpandedClean,
-    productUnderstanding: understanding,
+  let projectRoot: string;
+  let meta: import("./types.js").ProjectMeta;
+  let sellingPoints: import("./types.js").SellingPoint[];
+  let brief: Awaited<ReturnType<typeof deepScanProject>>;
+  let keywordResult: {
+    contentAngle: string;
+    keywords: PlatformKeyword[];
+    expandedKeywords: ExpandedKeyword[];
+    productUnderstanding: ProductUnderstanding;
   };
+  let scenarioTopic: string | undefined;
 
-  if (keywordResult.keywords.length === 0) {
-    keywordResult.keywords = filterOutProjectFolderNames(
-      seedKeywords.length
-        ? seedKeywords
-        : [
-            {
-              term: "飞书多维表",
-              platform: "xiaohongshu" as const,
-              reason: "默认补充",
-            },
-          ],
-      projectRoot
+  if (isExpert) {
+    scenarioTopic = input.scenarioTopic!.trim();
+    const ctx = await buildExpertScenarioContext({
+      matrixRoot: input.matrixRoot,
+      config: input.config,
+      scenarioTopic,
+      llm,
+      compact: runtime.fastMode,
+    });
+    projectRoot = ctx.meta.rootPath;
+    meta = ctx.meta;
+    sellingPoints = [buildExpertSellingPoint(scenarioTopic, ctx.productUnderstanding)];
+    brief = buildExpertProjectBrief(scenarioTopic, projectRoot, ctx.productUnderstanding);
+    keywordResult = {
+      contentAngle: ctx.contentAngle || ctx.productUnderstanding.oneLinePitch,
+      keywords: ctx.keywords.slice(0, 20),
+      expandedKeywords: ctx.expandedKeywords,
+      productUnderstanding: sanitizeProductUnderstanding(ctx.productUnderstanding),
+    };
+    if (keywordResult.keywords.length === 0 && keywordResult.expandedKeywords.length) {
+      keywordResult.keywords = keywordResult.expandedKeywords.slice(0, 12).map((k) => ({
+        term: k.term,
+        platform: k.platform,
+        reason: k.reason,
+      }));
+    }
+  } else {
+    projectRoot = path.resolve(input.projectRoot);
+    const scanned = await scanProject(projectRoot);
+    meta = scanned.meta;
+    sellingPoints = scanned.sellingPoints;
+    brief = await deepScanProject(projectRoot);
+    const seedKeywords = extractSeedKeywords(meta, sellingPoints);
+
+    const understanding = await analyzeProductUnderstanding({
+      llm,
+      brief,
+      sellingPoints,
+      compact: runtime.fastMode,
+    });
+
+    const expanded = await expandTrafficKeywords({
+      llm,
+      brief,
+      understanding,
+      sellingPoints,
+      compact: runtime.fastMode,
+    });
+
+    const filteredExpanded = filterKeywordsByUnderstanding(
+      expanded.keywords,
+      understanding,
+      brief
     );
+
+    const seedExpanded: ExpandedKeyword[] = seedKeywords.map((k) => ({
+      ...k,
+      category: "documented" as const,
+      trafficHint: "中",
+    }));
+
+    const mergedExpanded: ExpandedKeyword[] = [];
+    const seenKw = new Set<string>();
+    for (const k of [...seedExpanded, ...filteredExpanded]) {
+      const key = k.term.toLowerCase();
+      if (seenKw.has(key)) continue;
+      seenKw.add(key);
+      mergedExpanded.push(k);
+      if (mergedExpanded.length >= (runtime.fastMode ? 12 : 20)) break;
+    }
+
+    const mergedExpandedClean = filterExpandedFolderNames(mergedExpanded, projectRoot);
+
+    keywordResult = {
+      contentAngle:
+        expanded.contentAngle ||
+        understanding.contentAngle ||
+        understanding.oneLinePitch,
+      keywords: filterOutProjectFolderNames(
+        mergeKeywords(
+          seedKeywords,
+          expandedToPlatformKeywords(filteredExpanded),
+          20
+        ),
+        projectRoot
+      ),
+      expandedKeywords: mergedExpandedClean,
+      productUnderstanding: sanitizeProductUnderstanding(understanding),
+    };
+
+    if (keywordResult.keywords.length === 0) {
+      keywordResult.keywords = filterOutProjectFolderNames(
+        seedKeywords.length
+          ? seedKeywords
+          : [
+              {
+                term: "飞书多维表",
+                platform: "xiaohongshu" as const,
+                reason: "默认补充",
+              },
+            ],
+        projectRoot
+      );
+    }
   }
+
+  const maxKw = input.maxKeywords ?? 8;
 
   const categoryPriority: Record<string, number> = {
     aiTraffic: 0,
@@ -380,14 +531,13 @@ export async function runViralResearch(input: {
     allXhsSearchTerms.push(t);
   }
 
-  const useXhsMcp = input.useXhsMcp === true;
   const researchMode = runtime;
   const mcpUrl = resolveXhsResearchMcpUrl(input.config);
   const maxTotal = researchMode.maxTotalKeywordSearches;
   const termsToSearch = allXhsSearchTerms.slice(0, maxTotal);
   const termsSkipped = allXhsSearchTerms.slice(maxTotal);
 
-  const aiTrafficTerms = mergedExpandedClean
+  const aiTrafficTerms = keywordResult.expandedKeywords
     .filter((k) => k.category === "aiTraffic" && k.platform === "xiaohongshu")
     .map((k) => k.term);
   const rbCfg = input.config.research?.redbookTopics;
@@ -411,6 +561,7 @@ export async function runViralResearch(input: {
 
   let sessionEnd: { ok: boolean; message: string } | undefined;
   const samples: ViralStructureReport["samples"] = [];
+  const reportWarnings: string[] = [];
 
   if (!useXhsMcp) {
     for (const term of allXhsSearchTerms.slice(0, maxKw)) {
@@ -435,6 +586,8 @@ export async function runViralResearch(input: {
       searchWarning: "无可用搜索词，请检查关键词扩展",
     });
   } else {
+    let consecutiveMcpFailures = 0;
+    const mcpDegradeAfter = 2;
     const safe = await searchKeywordsInBatches({
       mcpUrl,
       keywords: termsToSearch,
@@ -443,11 +596,23 @@ export async function runViralResearch(input: {
       batchPauseMs: researchMode.batchPauseMs,
       logoutAfter: researchMode.logoutAfterResearch,
       searchFn: async (keyword) => {
+        if (consecutiveMcpFailures >= mcpDegradeAfter) {
+          return {
+            notes: [],
+            warning:
+              "前几次 MCP 搜索已超时/失败，已跳过剩余关键词以节省时间。请检查 xiaohongshu-mcp 是否卡死、重启 MCP 或等待风控冷却后重试。",
+          };
+        }
         const r = await searchXiaohongshuNotes({
           mcpUrl,
           keyword,
           limit: runtime.maxNotesPerKeyword,
         });
+        if (r.notes.length === 0 && r.warning) {
+          consecutiveMcpFailures++;
+        } else if (r.notes.length > 0) {
+          consecutiveMcpFailures = 0;
+        }
         return r;
       },
     });
@@ -490,12 +655,17 @@ export async function runViralResearch(input: {
     .filter(Boolean);
 
   const mpMode = getMpDataConsoleResearchMode(input.config);
-  const useMpDataConsole =
-    input.useMpDataConsole !== false && mpMode.enabled;
   const mpApiUrl = resolveMpDataConsoleApiUrl(input.config);
   const mpOnline = useMpDataConsole ? await probeMpDataConsole(mpApiUrl) : false;
 
-  if (useMpDataConsole && mpOnline) {
+  if (useMpDataConsole && !mpMode.enabled) {
+    samples.push({
+      keyword: "公众号库",
+      notes: [],
+      searchWarning:
+        "已勾选公众号库，但 config 中 mp-data-console 未启用。请在 project-matrix.config.json 开启 platforms.wechat.mpDataConsole.enabled。",
+    });
+  } else if (useMpDataConsole && mpOnline) {
     const mpSearchTerms = keywordResult.expandedKeywords
       .filter(
         (k) =>
@@ -534,6 +704,97 @@ export async function runViralResearch(input: {
       notes: [],
       searchWarning: `已勾选 mp-data-console，但未连接（${mpApiUrl}）。请先运行 mp-data-console 并抓取对标公众号正文。`,
     });
+  }
+
+  let webSearchProvider: string | undefined;
+  let deepResearchResult: DeepResearchResult | undefined;
+  let industryReport: IndustryReport | undefined;
+
+  const runDeep =
+    isExpert &&
+    getDeepResearchConfig(input.config).enabled &&
+    (useWebSearch || useToolKnowledgeBase);
+
+  if (runDeep) {
+    try {
+      deepResearchResult = await executeDeepResearch({
+        llm,
+        config: input.config,
+        matrixRoot: input.matrixRoot,
+        scenarioTopic: scenarioTopic!,
+        understanding: keywordResult.productUnderstanding,
+        compact: runtime.fastMode,
+        useToolKnowledgeBase,
+      });
+      industryReport = deepResearchResult.industryReport;
+      webSearchProvider = useWebSearch ? "deep-research" : "tool-kb";
+      const seen = new Set<string>();
+      const drNotes = deepResearchResult.notes.filter((n) => {
+        const k = n.url ?? n.title;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      samples.push({
+        keyword: "深度研究·互联网",
+        notes: drNotes.slice(0, 24),
+        searchWarning: `多轮深度调研：${deepResearchResult.plan.subQuestions.length} 个子问题 · ${deepResearchResult.citations.length} 条引用`,
+      });
+      for (const f of deepResearchResult.findings) {
+        if (f.items.length === 0) continue;
+        samples.push({
+          keyword: `深度研究·${f.question.slice(0, 24)}`,
+          notes: webItemsToResearchNotes(f.items),
+          searchWarning: f.synthesis.slice(0, 200),
+        });
+      }
+      if (deepResearchResult.toolEvaluation) {
+        samples.push({
+          keyword: "工具知识库·性价比评估",
+          notes: toolEvaluationToResearchNotes(deepResearchResult.toolEvaluation).slice(
+            0,
+            16
+          ),
+          searchWarning: deepResearchResult.toolEvaluation.evaluationSummary.slice(
+            0,
+            300
+          ),
+        });
+      }
+    } catch (e) {
+      reportWarnings.push(
+        `深度调研失败，已回退简单互联网检索：${e instanceof Error ? e.message : String(e)}`
+      );
+    }
+  }
+
+  if (useWebSearch && !deepResearchResult) {
+    const webTerms = [
+      ...keywordResult.expandedKeywords
+        .filter(
+          (k) =>
+            k.category === "aiTraffic" ||
+            k.category === "painPoint" ||
+            k.category === "searchIntent" ||
+            k.platform === "wechat"
+        )
+        .map((k) => k.term),
+      scenarioTopic ?? meta.name,
+      ...keywordResult.keywords.map((k) => k.term),
+    ];
+    const webResult = await fetchWebResearchSamples({
+      config: input.config,
+      keywords: webTerms,
+      maxKeywords: runtime.fastMode ? 3 : undefined,
+      fastMode: runtime.fastMode,
+    });
+    webSearchProvider = webResult.providerUsed;
+    for (const s of webResult.samples) {
+      if (s.notes.length > 0 || s.searchWarning) samples.push(s);
+    }
+    for (const w of webResult.warnings) {
+      reportWarnings.push(w);
+    }
   }
 
   if (manualUrls.length > 0) {
@@ -601,7 +862,6 @@ export async function runViralResearch(input: {
   if (playbookIsPromptStub(analysis.playbook)) {
     analysis.playbook = emptyPlaybook();
   }
-  const reportWarnings: string[] = [];
   if (playbookIsPromptStub(combined.playbook)) {
     reportWarnings.push(
       "AI 返回了提示词占位符（如「标题1」「钩子1」），已按项目信息自动补全；建议小号登录成功或有样本后重新点「AI 爆款调研」。"
@@ -616,17 +876,30 @@ export async function runViralResearch(input: {
   }
   const pu = keywordResult.productUnderstanding;
   if (!analysis.playbook.titlePatterns.length) {
-    const pitch = pu.oneLinePitch?.slice(0, 18) || "实战案例";
-    analysis.playbook.titlePatterns = [
-      `${pitch}｜${pu.coreCapabilities[0] ?? "核心能力"}`,
-      `飞书多维表｜${pu.corePainPoints[0] ?? "业务痛点"}解决方案`,
-    ];
+    const pitch = pu.oneLinePitch?.slice(0, 18) || scenarioTopic?.slice(0, 12) || "实战案例";
+    if (isExpert) {
+      analysis.playbook.titlePatterns = [
+        `${pu.targetUsers[0] ?? "老板"}｜${pu.corePainPoints[0] ?? "人力黑洞"}怎么算清？`,
+        `拆解 N 人团队：为什么加班却不赚钱？`,
+        `${pitch}｜工具插座降维方案`,
+      ];
+    } else {
+      analysis.playbook.titlePatterns = [
+        `${pitch}｜${pu.coreCapabilities[0] ?? "核心能力"}`,
+        `飞书多维表｜${pu.corePainPoints[0] ?? "业务痛点"}解决方案`,
+      ];
+    }
   }
   if (!analysis.playbook.openingHooks.length) {
-    analysis.playbook.openingHooks = [
-      "你是不是也在用 Excel/群聊硬扛对账？",
-      `很多 ${pu.targetUsers[0] ?? "团队"} 都卡在这一点…`,
-    ];
+    analysis.playbook.openingHooks = isExpert
+      ? [
+          "你的团队是不是也在「加班很多、利润很薄」？",
+          `很多 ${pu.targetUsers[0] ?? "老板"} 不是不努力，是时间与薪酬黑洞没算清…`,
+        ]
+      : [
+          "你是不是也在用 Excel/群聊硬扛对账？",
+          `很多 ${pu.targetUsers[0] ?? "团队"} 都卡在这一点…`,
+        ];
   }
   if (!analysis.playbook.bodyStructure.length) {
     analysis.playbook.bodyStructure = [
@@ -637,24 +910,40 @@ export async function runViralResearch(input: {
     ];
   }
   if (!analysis.playbook.ctaPatterns.length) {
-    analysis.playbook.ctaPatterns = [
-      "评论「对账/插件」领字段清单",
-      "私信获取 demo 说明",
-    ];
+    analysis.playbook.ctaPatterns = isExpert
+      ? [
+          "评论「清单」领工具链组合 + 沙盘架构",
+          "私信「智序」预约定制落地搭建",
+        ]
+      : [
+          "评论「对账/插件」领字段清单",
+          "私信获取 demo 说明",
+        ];
   }
   if (!analysis.playbook.tagStrategy.length) {
-    analysis.playbook.tagStrategy = [
-      `核心：#飞书多维表 #${pu.domainTags[0] ?? "数字化"}`,
-      "痛点：#财务对账 #销售对账 #对账工具",
-      "场景：#中小企业数字化 #SaaS工具 · 每篇 5～8 个标签，首条标题含主关键词",
-    ];
+    analysis.playbook.tagStrategy = isExpert
+      ? [
+          `#效能重构 #工具插座 #${pu.domainTags[0] ?? "数字化"}`,
+          "#数据孤岛 #老板看板 #ROI · 每篇 5～8 个可搜标签",
+        ]
+      : [
+          `核心：#飞书多维表 #${pu.domainTags[0] ?? "数字化"}`,
+          "痛点：#财务对账 #销售对账 #对账工具",
+          "场景：#中小企业数字化 #SaaS工具 · 每篇 5～8 个标签，首条标题含主关键词",
+        ];
   }
   if (!analysis.playbook.coverTips.length) {
-    analysis.playbook.coverTips = [
-      "主标题 6～12 字：痛点或结果（如「对账从 3 天到 2 小时」）",
-      "副标题小字：飞书多维表 / 插件截图打码",
-      "左侧产品界面缩略图 + 右侧大字，深色底浅字或对比色块",
-    ];
+    analysis.playbook.coverTips = isExpert
+      ? [
+          "封面 6～12 字：痛点或算账结果（如「10 人团队每月浪费多少？」）",
+          "轮播 2：隐性薪酬对比表；轮播 3：Mermaid 沙盘截图",
+          "信息图大字报 + 对比色，避免代码截图",
+        ]
+      : [
+          "主标题 6～12 字：痛点或结果（如「对账从 3 天到 2 小时」）",
+          "副标题小字：飞书多维表 / 插件截图打码",
+          "左侧产品界面缩略图 + 右侧大字，深色底浅字或对比色块",
+        ];
   }
   if (!analysis.playbook.avoid.length) {
     analysis.playbook.avoid = [
@@ -719,31 +1008,47 @@ export async function runViralResearch(input: {
   const hasManualSamples = samples.some(
     (s) => s.keyword === "手动粘贴链接" && s.notes.length > 0
   );
+  const hasWebSamples = samples.some(
+    (s) =>
+      (s.keyword.startsWith("互联网·") || s.keyword.startsWith("深度研究·")) &&
+      s.notes.length > 0
+  );
   const parts: string[] = [];
   if (hasXhsSamples) parts.push("小红书 MCP");
   if (hasWechatDbSamples) parts.push("mp-data-console 公众号库");
+  if (hasWebSamples) parts.push(`互联网/深度研究${webSearchProvider ? `(${webSearchProvider})` : ""}`);
   if (hasManualSamples) parts.push("粘贴链接");
+
+  const sourcesUsedLabels: string[] = [];
+  if (useXhsMcp) sourcesUsedLabels.push("小红书");
+  if (useMpDataConsole) sourcesUsedLabels.push("公众号库");
+  if (useToolKnowledgeBase) sourcesUsedLabels.push("工具知识库");
+  const researchSourcesUsed =
+    sourcesUsedLabels.length > 0 ? sourcesUsedLabels.join(" + ") : "仅 AI 推断（未勾选任何样本来源）";
   let sampleSourceSummary: string;
+  const mcpAllTimeout = samples.some(
+    (s) =>
+      s.searchWarning?.includes("请求超时") ||
+      s.searchWarning?.includes("超时/失败")
+  );
   if (totalSampleNotes === 0) {
-    sampleSourceSummary =
-      "无平台样本：playbook 与复刻方案为 AI 推断，非真实爆款拆解。请勾选 MCP / mp-data-console 或粘贴对标链接后重跑。";
+    sampleSourceSummary = `无外部样本（${researchSourcesUsed}）：playbook 为 AI 推断。请勾选小红书 / 公众号库 / 互联网检索，或粘贴对标链接后重跑。`;
     reportWarnings.push(
-      "未采集到小红书/公众号样本（常见原因：调研小号未登录、MCP 未连接）。上方结构为推断稿，非对标爆款拆解。"
+      "未采集到任何外部样本。可勾选「互联网内容搜集」补充公开资料，或粘贴 2～3 条对标链接。"
     );
+    if (mcpAllTimeout) {
+      reportWarnings.push(
+        "小红书 MCP 搜索连续超时：请重启 E:\\tools\\xiaohongshu-mcp，确认已登录，等待 20～40 分钟后再搜；或先多粘贴 3～5 条高藏对标链接。"
+      );
+    }
   } else {
     sampleSourceSummary = `${parts.join(" + ") || "混合来源"}，共 ${totalSampleNotes} 条样本。`;
   }
 
   const primarySp = sellingPoints[0];
-  const screenshotGuide = primarySp
-    ? buildScreenshotGuideTemplate({
-        projectName: meta.name,
-        sellingPoint: primarySp,
-        brief,
-        screenshotUrls: input.config.assets?.screenshotUrls,
-        replicationPlan: attribution.replicationPlan,
-      })
-    : null;
+  const puSanitized = keywordResult.productUnderstanding;
+  let screenshotGuideMarkdown: string | undefined;
+  let screenshotShots: ScreenshotShot[] | undefined;
 
   const previewForRedbook: ViralStructureReport = {
     generatedAt: new Date().toISOString(),
@@ -772,10 +1077,105 @@ export async function runViralResearch(input: {
     reportWarnings.push(redbookViral.skippedReason);
   }
 
+  let expertSolution: ExpertSolutionPlan | undefined;
+  let mediaPack: ContentMediaPack | undefined;
+  if (isExpert && scenarioTopic) {
+    const personaPrefix = await buildExpertLlmSystemPrefix({
+      matrixRoot: input.matrixRoot,
+      config: input.config,
+      includeVocabulary: true,
+    });
+    expertSolution = await synthesizeExpertSolution({
+      llm,
+      scenarioTopic,
+      understanding: keywordResult.productUnderstanding,
+      report: {
+        playbook: analysis.playbook,
+        samples,
+        viralInsights: attribution.insights,
+        replicationPlan: attribution.replicationPlan,
+        rawLlmNotes: analysis.summary,
+      },
+      brand: resolveExpertBrand(input.config),
+      personaPrefix,
+      industryReport,
+      compact: runtime.fastMode,
+    });
+
+    const imgTemplate = buildExpertImageGuideTemplate({
+      scenarioTopic: scenarioTopic!,
+      expertSolution,
+    });
+    let imgMd = imgTemplate.markdown;
+    if (llm.enabled) {
+      imgMd = await enhanceExpertImageGuideWithLlm({
+        matrixRoot: input.matrixRoot,
+        config: input.config,
+        scenarioTopic: scenarioTopic!,
+        report: {
+          playbook: analysis.playbook,
+          expertSolution,
+          productUnderstanding: puSanitized,
+        },
+        templateMarkdown: imgTemplate.markdown,
+      });
+    }
+    screenshotGuideMarkdown = imgMd;
+    screenshotShots = imgTemplate.shots;
+
+    mediaPack = await generateContentMediaPack({
+      matrixRoot: input.matrixRoot,
+      config: input.config,
+      scenarioTopic: scenarioTopic!,
+      industryReport,
+      expertSolution,
+      imageSuggestions: imgTemplate.suggestions,
+      imageMarkdown: imgMd,
+    });
+  } else if (primarySp) {
+    const template = buildScreenshotGuideTemplate({
+      projectName: meta.name,
+      sellingPoint: primarySp,
+      brief,
+      screenshotUrls: input.config.assets?.screenshotUrls,
+      replicationPlan: attribution.replicationPlan,
+      oneLinePitch: puSanitized.oneLinePitch,
+    });
+    let md = template.markdown;
+    if (
+      llm.enabled &&
+      (sellingPointHasTechnicalEvidence(primarySp) ||
+        totalSampleNotes === 0)
+    ) {
+      md = await enhanceScreenshotGuideWithLlm({
+        config: input.config,
+        projectName: meta.name,
+        sellingPoint: primarySp,
+        brief,
+        templateMarkdown: template.markdown,
+      });
+    }
+    screenshotGuideMarkdown = md;
+    screenshotShots = template.shots;
+  }
+
   const report: ViralStructureReport = {
     generatedAt: new Date().toISOString(),
     projectRoot,
     projectName: meta.name,
+    researchMode: isExpert ? "expert" : "project",
+    scenarioTopic,
+    expertSolution,
+    industryReport,
+    toolEvaluation: deepResearchResult?.toolEvaluation,
+    industryReportMarkdown: industryReport
+      ? formatIndustryReportMarkdown(industryReport)
+      : deepResearchResult?.industryReportMarkdown,
+    deepResearchPlan: deepResearchResult?.plan,
+    mediaPack,
+    mediaPackMarkdown: mediaPack
+      ? formatContentMediaPackMarkdown(mediaPack)
+      : undefined,
     xhsMcpRequested: useXhsMcp,
     xhsMcpEnabled: useXhsMcp && mcpOnline,
     mcpUrl: useXhsMcp ? mcpUrl : undefined,
@@ -784,6 +1184,10 @@ export async function runViralResearch(input: {
     mpDataConsoleRequested: useMpDataConsole,
     mpDataConsoleEnabled: useMpDataConsole && mpOnline,
     mpDataConsoleApiUrl: useMpDataConsole ? mpApiUrl : undefined,
+    webSearchRequested: useWebSearch,
+    webSearchEnabled: useWebSearch && hasWebSamples,
+    webSearchProvider: webSearchProvider,
+    researchSourcesUsed,
     keywords: keywordResult.keywords,
     expandedKeywords: keywordResult.expandedKeywords,
     productUnderstanding: keywordResult.productUnderstanding,
@@ -799,8 +1203,8 @@ export async function runViralResearch(input: {
       : 0,
     sampleSourceSummary,
     reportWarnings: reportWarnings.length ? reportWarnings : undefined,
-    screenshotGuideMarkdown: screenshotGuide?.markdown,
-    screenshotShots: screenshotGuide?.shots,
+    screenshotGuideMarkdown,
+    screenshotShots,
     redbookViral,
   };
 
@@ -809,22 +1213,47 @@ export async function runViralResearch(input: {
   const stamp = new Date().toISOString().slice(0, 10);
   const jsonPath = path.join(dir, `viral-${stamp}.json`);
   const mdPath = path.join(dir, `viral-${stamp}.md`);
+  const industryMdPath = industryReport
+    ? path.join(dir, `industry-report-${stamp}.md`)
+    : undefined;
+  const mediaMdPath = mediaPack
+    ? path.join(dir, `media-pack-${stamp}.md`)
+    : undefined;
 
   await writeFile(jsonPath, JSON.stringify(report, null, 2), "utf-8");
   await writeFile(mdPath, formatResearchMarkdown(report, analysis.summary), "utf-8");
+  if (industryMdPath && report.industryReportMarkdown) {
+    await writeFile(industryMdPath, report.industryReportMarkdown, "utf-8");
+  }
+  if (mediaMdPath && report.mediaPackMarkdown) {
+    await writeFile(mediaMdPath, report.mediaPackMarkdown, "utf-8");
+  }
 
-  return { reportPath: jsonPath, markdownPath: mdPath, report };
+  return {
+    reportPath: jsonPath,
+    markdownPath: mdPath,
+    industryReportPath: industryMdPath,
+    mediaPackPath: mediaMdPath,
+    report,
+  };
 }
 
 function formatResearchMarkdown(r: ViralStructureReport, summary: string): string {
+  const isExpert = r.researchMode === "expert";
   const lines: string[] = [
-    `# 爆款结构调研 · ${r.projectName}`,
+    isExpert
+      ? `# 专家引流调研 · ${r.scenarioTopic ?? r.projectName}`
+      : `# 爆款结构调研 · ${r.projectName}`,
     ``,
-    `**项目路径**: \`${r.projectRoot}\``,
-    `**数据来源**: 深度扫描该目录（README、docs、package.json、路由线索）`,
+    isExpert
+      ? `**模式**: 专家引流（行业场景 + 平台热帖 + 一体化方案）`
+      : `**项目路径**: \`${r.projectRoot}\``,
+    isExpert
+      ? `**工作区**: \`${r.projectRoot}\``
+      : `**数据来源**: 深度扫描该目录（README、docs、package.json、路由线索）`,
     ``,
     `生成时间: ${r.generatedAt}`,
-    r.fastMode ? `**模式**: 快速调研（少搜词 · 合并 AI 分析）` : "",
+    r.fastMode ? `**调研节奏**: 快速调研（少搜词 · 合并 AI 分析）` : "",
     ``,
     `**小红书 MCP**: ${
       r.xhsMcpRequested
@@ -844,6 +1273,14 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
             : `已勾选但未连接（${r.mpDataConsoleApiUrl ?? "http://127.0.0.1:18011"}）`
         }`
       : "",
+    r.webSearchRequested
+      ? `**互联网检索**: ${
+          r.webSearchEnabled
+            ? `已采集（${r.webSearchProvider ?? "jina/serper"}）`
+            : "已勾选但未拉到结果（可配置 Serper API Key 或检查网络）"
+        }`
+      : " **互联网检索**: 未勾选",
+    r.researchSourcesUsed ? `**本次来源选项**: ${r.researchSourcesUsed}` : "",
     r.manualSampleUrls?.length
       ? `**粘贴链接**: ${r.manualSampleUrls.length} 条`
       : "",
@@ -856,7 +1293,7 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
   const pu = r.productUnderstanding;
   if (pu) {
     lines.push(
-      `## 产品理解（AI 归纳）`,
+      isExpert ? `## 行业场景理解（AI 归纳）` : `## 产品理解（AI 归纳）`,
       ``,
       `**一句话**: ${pu.oneLinePitch || "—"}`,
       ``,
@@ -878,6 +1315,34 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
   }
 
   lines.push(`## 内容定位`, summary, ``);
+
+  if (r.industryReportMarkdown?.trim()) {
+    lines.push(
+      `## 行业深度报告（可售卖 · 场景2）`,
+      ``,
+      `> 完整版见 \`industry-report-*.md\`，以下为摘要嵌入。`,
+      ``,
+      r.industryReport?.executiveSummary ?? r.industryReportMarkdown.slice(0, 2000),
+      ``
+    );
+    if (r.industryReport?.commercial) {
+      lines.push(
+        `**理想买家**：${r.industryReport.commercial.idealBuyer}`,
+        `**产品定位**：${r.industryReport.commercial.suggestedProductName}`,
+        ``
+      );
+    }
+  }
+
+  if (r.expertSolution) {
+    lines.push(formatExpertSolutionMarkdown(r.expertSolution), ``);
+  }
+
+  if (r.mediaPackMarkdown?.trim()) {
+    lines.push(`---`, ``, r.mediaPackMarkdown.trim(), ``);
+  } else if (r.screenshotGuideMarkdown?.trim()) {
+    lines.push(r.screenshotGuideMarkdown.trim(), ``);
+  }
 
   const categoryLabels: Record<string, string> = {
     documented: "文档已有词",
@@ -1001,7 +1466,7 @@ function formatResearchMarkdown(r: ViralStructureReport, summary: string): strin
     }
   }
 
-  if (r.screenshotGuideMarkdown?.trim()) {
+  if (!r.mediaPackMarkdown?.trim() && r.screenshotGuideMarkdown?.trim()) {
     lines.push(r.screenshotGuideMarkdown.trim(), ``);
   }
 

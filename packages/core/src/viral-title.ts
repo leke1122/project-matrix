@@ -3,6 +3,7 @@ import { resolveLlmConfig, chatJson } from "./llm.js";
 import { unwrapLlmRecord } from "./keyword-strategy.js";
 import type { ViralStructureReport } from "./research.js";
 import { pickTopResearchNotes } from "./load-viral-research.js";
+import { EXPERT_XHS_TITLE_FORMULA } from "./expert-persona.js";
 
 export interface ViralTitleBlueprint {
   /** 从调研 + 对标标题归纳的「结构槽位」，如：数字+痛点+结果 */
@@ -38,6 +39,7 @@ export async function synthesizeViralTitle(input: {
   maxChars: number;
   brandAudience: string;
   productOneLine?: string;
+  expertMode?: boolean;
 }): Promise<ViralTitleBlueprint | null> {
   const llm = resolveLlmConfig(input.config);
   if (!llm.enabled || !llm.apiKey) return null;
@@ -57,9 +59,9 @@ export async function synthesizeViralTitle(input: {
 规则：
 1. 学习对标标题的句式结构（数字、emoji、痛点、结果），禁止照抄对标原文。
 2. 优先套用调研中的 titlePatterns / titleFormulas。
-3. 标题必须体现业务价值（对账/效率/财务），禁止「一篇讲完|全功能」这种空泛词 unless 对标证明该结构有效。
-4. 输出 JSON：{ "structures": string[], "candidates": string[3], "chosen": string, "rationale": string }
-5. chosen 长度不超过 ${input.maxChars} 个字符（中文按字计）。`,
+3. 标题必须体现业务价值（人力黑洞/ROI/效率/利润/对账），禁止「一篇讲完|全功能」等空泛词。
+${input.expertMode ? `4. 专家 IP 标题公式：${EXPERT_XHS_TITLE_FORMULA}\n5.` : "4."} 输出 JSON：{ "structures": string[], "candidates": string[3], "chosen": string, "rationale": string }
+${input.expertMode ? "6" : "5"}. chosen 长度不超过 ${input.maxChars} 个字符（中文按字计）。`,
     user: JSON.stringify({
       platform: input.platformName,
       maxChars: input.maxChars,

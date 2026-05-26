@@ -1,4 +1,14 @@
 import type { ProjectMeta, SellingPoint } from "./types.js";
+import {
+  businessModulesFromSellingPoint,
+  filterBusinessStrings,
+  humanizeCapabilityLabel,
+  isTechnicalJargon,
+} from "./business-language.js";
+
+function isTechnicalSummary(text: string): boolean {
+  return isTechnicalJargon(text) || /\/api\/|`GET |docker/i.test(text);
+}
 
 export const OVERVIEW_SELLING_POINT_ID = "sp-overview";
 
@@ -15,15 +25,24 @@ export function buildOverviewSellingPoint(
   meta: ProjectMeta,
   features: SellingPoint[]
 ): SellingPoint {
-  const modules = features.map((p) => p.title);
+  const modules = filterBusinessStrings(
+    features.map((p) => humanizeCapabilityLabel(p.title) ?? p.title)
+  );
   const moduleLine =
     modules.length > 0
-      ? `共 ${modules.length} 个能力模块：${modules.join("、")}`
-      : "基于 README 与项目说明整理的全局能力介绍";
+      ? `核心能力：${modules.slice(0, 6).join("、")}`
+      : "基于 README 与项目说明整理的业务能力介绍";
 
   const detailBullets = features
     .slice(0, 12)
-    .map((p) => `${p.title} — ${p.summary.slice(0, 80)}`);
+    .map((p) => {
+      const label = humanizeCapabilityLabel(p.title) ?? p.title;
+      const sum = p.summary.slice(0, 80);
+      return sum && !isTechnicalSummary(sum)
+        ? `${label} — ${sum}`
+        : label;
+    })
+    .filter((line) => line.length > 2);
 
   const summary = [meta.description, moduleLine]
     .filter(Boolean)
@@ -38,7 +57,14 @@ export function buildOverviewSellingPoint(
     evidence:
       detailBullets.length > 0
         ? detailBullets
-        : [meta.readmeExcerpt.slice(0, 200) || meta.description],
+        : businessModulesFromSellingPoint({
+            id: OVERVIEW_SELLING_POINT_ID,
+            kind: "overview",
+            title: "全功能概览",
+            summary: meta.description,
+            evidence: [meta.description],
+            source: "overview-synthetic",
+          }),
     source: "overview-synthetic",
   };
 }
